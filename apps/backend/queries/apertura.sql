@@ -41,3 +41,11 @@ FROM elementos_inventario AS e
 LEFT JOIN existencias_inventario AS s ON s.negocio_id = e.negocio_id AND s.elemento_id = e.id
 WHERE e.negocio_id = sqlc.arg(negocio_id) AND e.id = sqlc.arg(elemento_id)
   AND (e.activo OR sqlc.arg(incluir_inactivos)::boolean);
+
+-- name: ListarExistencias :many
+SELECT e.id AS elemento_id, e.unidad_id, s.cantidad, s.actualizada_en, s.version
+FROM elementos_inventario AS e
+LEFT JOIN existencias_inventario AS s ON s.negocio_id = e.negocio_id AND s.elemento_id = e.id
+WHERE e.negocio_id = sqlc.arg(negocio_id)
+  AND (e.activo OR sqlc.arg(incluir_inactivos)::boolean)
+ORDER BY e.categoria, e.nombre, e.variante, e.id;

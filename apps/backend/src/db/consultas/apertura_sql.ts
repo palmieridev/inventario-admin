@@ -237,3 +237,41 @@ export async function buscarExistencia(client: Client, args: BuscarExistenciaArg
         version: row[4]
     };
 }
+
+export const listarExistenciasQuery = `-- name: ListarExistencias :many
+SELECT e.id AS elemento_id, e.unidad_id, s.cantidad, s.actualizada_en, s.version
+FROM elementos_inventario AS e
+LEFT JOIN existencias_inventario AS s ON s.negocio_id = e.negocio_id AND s.elemento_id = e.id
+WHERE e.negocio_id = $1
+  AND (e.activo OR $2::boolean)
+ORDER BY e.categoria, e.nombre, e.variante, e.id`;
+
+export interface ListarExistenciasArgs {
+    negocioId: string;
+    incluirInactivos: boolean;
+}
+
+export interface ListarExistenciasRow {
+    elementoId: string;
+    unidadId: string;
+    cantidad: string | null;
+    actualizadaEn: Date | null;
+    version: string | null;
+}
+
+export async function listarExistencias(client: Client, args: ListarExistenciasArgs): Promise<ListarExistenciasRow[]> {
+    const result = await client.query({
+        text: listarExistenciasQuery,
+        values: [args.negocioId, args.incluirInactivos],
+        rowMode: "array"
+    });
+    return result.rows.map(row => {
+        return {
+            elementoId: row[0],
+            unidadId: row[1],
+            cantidad: row[2],
+            actualizadaEn: row[3],
+            version: row[4]
+        };
+    });
+}
