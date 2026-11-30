@@ -139,3 +139,18 @@ export interface MovimientoConfirmado {
   observacion: string | null;
   lineas: LineaConfirmada[];
 }
+
+export const ESTADOS_DISPONIBILIDAD = ['disponible', 'agotado', 'no_ofrecido'] as const;
+export type EstadoDisponibilidad = typeof ESTADOS_DISPONIBILIDAD[number];
+
+export interface RegistroDisponibilidad {
+  estado: EstadoDisponibilidad;
+  claveReintento: string;
+  soloConfirmada?: boolean;
+}
+
+export interface DisponibilidadConfirmada {
+  elementoId: string;
+  estado: EstadoDisponibilidad;
+  actualizadaEn: string;
+}
