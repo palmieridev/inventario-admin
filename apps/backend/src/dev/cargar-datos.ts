@@ -1,11 +1,11 @@
 import { prepararClave } from '../acceso/credenciales.js';
-import { config } from '../config.js';
+import type { Pool } from 'pg';
 import { crearElemento, crearUnidad } from '../db/consultas/catalogo_sql.js';
 import {
   bloquearNegocioDemostracion, buscarCuentaDemostracion, insertarCuentaDemostracion, insertarNegocioDemostracion,
   insertarPrimeraJornada,
 } from '../db/consultas/demostracion_sql.js';
-import { pool } from '../db/pool.js';
+import { crearPool, urlPostgresRemota } from '../db/conexiones.js';
 import { enTransaccion } from '../db/transaccion.js';
 
 const negocios = [
@@ -26,13 +26,25 @@ const negocios = [
   },
 ];
 
-async function cargarDatos(): Promise<void> {
-  if (process.env.NODE_ENV === 'production' || !['127.0.0.1', '::1', 'localhost'].includes(config.database.host)) {
-    throw new Error('La carga de demostración requiere PostgreSQL de desarrollo local.');
+async function conectarDemo(): Promise<Pool> {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Ejecuta la carga de demostración fuera del servidor web.');
   }
-  const contrasena = process.env.INVENTARIO_DEV_PASSWORD;
-  if (!contrasena) throw new Error('Define INVENTARIO_DEV_PASSWORD con una contraseña de desarrollo.');
+  if (process.argv.includes('--staging')) {
+    return crearPool({
+      connectionString: urlPostgresRemota(process.env.INVENTARIO_STAGING_DATABASE_URL, 'INVENTARIO_STAGING_DATABASE_URL'),
+      enableChannelBinding: true,
+      connectionTimeoutMillis: 10_000,
+    });
+  }
+  const { config } = await import('../config.js');
+  if (!['127.0.0.1', '::1', 'localhost'].includes(config.database.host)) {
+    throw new Error('La carga local requiere PostgreSQL de desarrollo local.');
+  }
+  return crearPool(config.database);
+}
 
+async function cargarDatos(pool: Pool, contrasena: string): Promise<void> {
   await enTransaccion(pool, async (cliente) => {
     for (const negocio of negocios) {
       const negocioId = negocio.id;
@@ -69,8 +81,12 @@ async function cargarDatos(): Promise<void> {
   }
 }
 
+let pool: Pool | undefined;
 try {
-  await cargarDatos();
+  const contrasena = process.env.INVENTARIO_DEV_PASSWORD;
+  if (!contrasena) throw new Error('Define INVENTARIO_DEV_PASSWORD con una contraseña de demostración.');
+  pool = await conectarDemo();
+  await cargarDatos(pool, contrasena);
 } catch (error) {
   if (error instanceof Error && !('code' in error)) {
     console.error(error.message);
@@ -79,5 +95,5 @@ try {
   }
   process.exitCode = 1;
 } finally {
-  await pool.end();
+  await pool?.end();
 }

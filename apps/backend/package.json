@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test:inventario": "node --import tsx --test test/inventario.test.ts",
     "db:seed:dev": "tsx --env-file=../../.env src/dev/cargar-datos.ts",
+    "db:seed:staging": "tsx src/dev/cargar-datos.ts --staging",
     "start": "node --env-file=../../.env dist/server.js"
   },
   "dependencies": {

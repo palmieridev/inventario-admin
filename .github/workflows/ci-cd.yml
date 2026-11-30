@@ -1,0 +1,147 @@
+name: Verificar y desplegar inventario
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inventario-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verificar:
+    name: Tipos, pruebas y compilación
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: inventario_test
+          POSTGRES_USER: inventario_test
+          POSTGRES_PASSWORD: inventario_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inventario_test -d inventario_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      INVENTARIO_TEST_DATABASE_URL: postgresql://inventario_test:inventario_ci@127.0.0.1:5432/inventario_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/instalar-goose-ci.sh
+      - run: pnpm typecheck
+      - run: pnpm test:inventario
+      - run: pnpm build:vercel
+      - name: Empaquetar salida verificada
+        if: github.event_name == 'push'
+        run: tar -C .vercel -czf "$RUNNER_TEMP/vercel-output.tar.gz" output
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'push'
+        with:
+          name: inventario-vercel-${{ github.sha }}
+          path: ${{ runner.temp }}/vercel-output.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  desplegar:
+    name: Migrar y desplegar en Vercel
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verificar
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
+      VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
+      VERCEL_APP_URL: ${{ vars.VERCEL_APP_URL }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: inventario-vercel-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: Preparar herramientas de despliegue
+        run: |
+          bash scripts/instalar-goose-ci.sh
+          npm install --global vercel@68.0.0
+          mkdir -p .vercel
+          tar -xzf "$RUNNER_TEMP/vercel-output.tar.gz" -C .vercel
+          jq -n --arg orgId "$VERCEL_ORG_ID" --arg projectId "$VERCEL_PROJECT_ID" \
+            --arg projectName "$VERCEL_PROJECT_NAME" \
+            '{orgId: $orgId, projectId: $projectId, projectName: $projectName}' > .vercel/project.json
+      - name: Aplicar migraciones y publicar la versión
+        id: publicar
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${VERCEL_TOKEN:?Falta VERCEL_TOKEN}" "${VERCEL_TEAM_SLUG:?Falta VERCEL_TEAM_SLUG}" \
+            "${VERCEL_PROJECT_ID:?Falta VERCEL_PROJECT_ID}" "${VERCEL_ORG_ID:?Falta VERCEL_ORG_ID}" \
+            "${VERCEL_APP_URL:?Falta VERCEL_APP_URL}" "${VERCEL_PROJECT_NAME:?Falta VERCEL_PROJECT_NAME}"
+          main_sha=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [ "$main_sha" != "$GITHUB_SHA" ]; then
+            echo 'La ejecución corresponde a un commit anterior de main. Se omite el despliegue.'
+            exit 0
+          fi
+
+          umask 077
+          env_dir=$(mktemp -d)
+          trap 'rm -f "$env_dir/production.env" "$env_dir/publicacion.json" "$env_dir/sesion.json"; rmdir "$env_dir"' EXIT
+          vercel env pull "$env_dir/production.env" --environment production --project "$VERCEL_PROJECT_NAME" \
+            --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" --yes
+          node --env-file="$env_dir/production.env" scripts/migrar-vercel-ci.mjs
+          vercel deploy --prebuilt --prod --skip-domain --yes --regions iad1 \
+            --project "$VERCEL_PROJECT_NAME" --scope "$VERCEL_TEAM_SLUG" \
+            --token "$VERCEL_TOKEN" --meta "inventarioCommit=$GITHUB_SHA" --json > "$env_dir/publicacion.json"
+          candidato=$(jq -er '.deployment.url' "$env_dir/publicacion.json")
+          vercel curl "$candidato/ready" --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" -- \
+            --fail --silent --show-error --retry 4 --retry-all-errors --max-time 15 \
+            | jq -e '.database == "connected"'
+          vercel curl "$candidato/" --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" -- \
+            --fail --silent --show-error --max-time 15 --output /dev/null
+          estado=$(vercel curl "$candidato/api/sesion" --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" -- \
+            --silent --show-error --max-time 15 --output "$env_dir/sesion.json" --write-out '%{http_code}')
+          test "$estado" = 401
+          jq -e '.codigo == "sesion_requerida"' "$env_dir/sesion.json"
+
+          if [ "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo 'Hay un commit de main más reciente. Se conserva el alias actual.'
+            exit 0
+          fi
+          deployment_id=$(jq -er '.deployment.id' "$env_dir/publicacion.json")
+          node scripts/promover-vercel-ci.mjs "$deployment_id"
+          echo 'publicado=true' >> "$GITHUB_OUTPUT"
+      - name: Verificar la aplicación publicada
+        if: steps.publicar.outputs.publicado == 'true'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 6 --retry-all-errors --retry-delay 5 \
+            --max-time 15 "$VERCEL_APP_URL/ready" | jq -e '.database == "connected"'
+          curl --fail --silent --show-error --max-time 15 "$VERCEL_APP_URL/" --output /dev/null
+          estado=$(curl --silent --show-error --max-time 15 --write-out '%{http_code}' \
+            --output "$RUNNER_TEMP/sesion.json" "$VERCEL_APP_URL/api/sesion")
+          test "$estado" = 401
+          jq -e '.codigo == "sesion_requerida"' "$RUNNER_TEMP/sesion.json"

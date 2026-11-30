@@ -1,10 +1,4 @@
-import pg from 'pg';
 import { config } from '../config.js';
+import { crearPool } from './conexiones.js';
 
-export const pool = new pg.Pool({
-  ...config.database,
-  max: 5,
-  connectionTimeoutMillis: 3_000,
-  idleTimeoutMillis: 10_000,
-  query_timeout: 3_000,
-});
+export const pool = crearPool(config.database);
