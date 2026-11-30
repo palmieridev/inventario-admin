@@ -57,6 +57,17 @@ Las categorías son `insumo`, `preparado`, `bebida` y `empaque`. La cantidad de 
 
 La apertura se guarda junto con el movimiento, la fecha, el autor y el saldo. Un conteo nuevo exige una jornada iniciada y abierta. El saldo se conserva entre jornadas. Cambiar la unidad de un elemento con apertura o editar la definición de una unidad ya utilizada requiere un procedimiento posterior que preserve el historial.
 
+## Disponibilidad interna (RF-14)
+
+Ambos roles consultan y confirman la disponibilidad dentro de su negocio. Cada confirmación conserva el estado, la fecha y la autoría por elemento o variante. Una confirmación de disponibilidad y un movimiento de existencias se registran de forma independiente.
+
+| Ruta | Comportamiento |
+| --- | --- |
+| `GET /api/inventario/disponibilidad` | Devuelve la última confirmación de cada elemento activo como una lista de `{ elementoId, estado, actualizadaEn }`. La ausencia de un elemento activo indica que sigue sin confirmar. |
+| `PUT /api/inventario/elementos/:id/disponibilidad` | Recibe `{ estado, claveReintento, soloConfirmada? }` y devuelve `{ elementoId, estado, actualizadaEn }`. El estado es `disponible`, `agotado` o `no_ofrecido`. |
+
+La fecha se devuelve en formato ISO 8601. Si se pierde la respuesta, se puede enviar el mismo intento con `soloConfirmada: true` para recuperar su confirmación original sin escribir. Si la clave todavía no tiene confirmación, la consulta devuelve `disponibilidad_no_confirmada` (409). Reenviar el mismo intento con la misma clave recupera su respuesta aunque haya una confirmación posterior. Cambiar la cuenta, el elemento o el estado con una clave ya confirmada en el negocio devuelve `reintento_distinto` (409). Las claves de disponibilidad son UUID y se registran por separado de las claves de apertura y de movimientos.
+
 ## Movimientos, producción y persistencia (A08–A09)
 
 Aplicar `pnpm db:migrate` antes de usar estas rutas. La migración 00003 agrega las operaciones y sus líneas sin alterar los conteos existentes. Los formularios corresponden a A10; A08 incorpora la API y las reglas de persistencia.

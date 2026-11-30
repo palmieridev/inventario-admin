@@ -32,6 +32,7 @@ const estadosError: Record<ErrorInventario['codigo'], number> = {
   apertura_existente: 409,
   apertura_no_confirmada: 409,
   movimiento_no_confirmado: 409,
+  disponibilidad_no_confirmada: 409,
   reintento_distinto: 409,
   conteo_requerido: 409,
   saldo_cambiado: 409,

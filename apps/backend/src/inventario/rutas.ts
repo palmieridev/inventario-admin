@@ -5,6 +5,8 @@ import { identidadSesion } from '../acceso/rutas-sesion.js';
 import { crearServicioApertura } from './apertura.js';
 import { crearServicioMovimientos } from './movimientos.js';
 import { crearCatalogo } from './catalogo.js';
+import type { DisponibilidadConfirmada } from '@inventario/contracts';
+import { crearServicioDisponibilidad } from './disponibilidad.js';
 
 interface ParametrosId {
   Params: { id: string };
@@ -38,6 +40,14 @@ export function registrarRutasInventario(app: FastifyInstance, pool: Pool): void
 
   app.put<ParametrosId>('/inventario/elementos/:id', async (request) =>
     catalogo.modificarElemento(identidadSesion(request), request.params.id, request.body));
+
+  const disponibilidad = crearServicioDisponibilidad(pool);
+  app.get<{ Reply: DisponibilidadConfirmada[] }>('/inventario/disponibilidad', async (request) =>
+    disponibilidad.listar(identidadSesion(request)));
+  app.put<ParametrosId & { Reply: DisponibilidadConfirmada }>(
+    '/inventario/elementos/:id/disponibilidad', async (request) =>
+      disponibilidad.confirmar(identidadSesion(request), request.params.id, request.body),
+  );
 
   app.get('/inventario/jornadas', async (request) => inventario.listarJornadasAbiertas(identidadSesion(request)));
 
