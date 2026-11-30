@@ -89,7 +89,7 @@ jobs:
           mkdir -p .vercel
           tar -xzf "$RUNNER_TEMP/vercel-output.tar.gz" -C .vercel
           jq -n --arg orgId "$VERCEL_ORG_ID" --arg projectId "$VERCEL_PROJECT_ID" \
-            '{orgId: $orgId, projectId: $projectId}' > .vercel/project.json
+            '{orgId: $orgId, projectId: $projectId, projectName: "inventario-admin"}' > .vercel/project.json
       - name: Aplicar migraciones y publicar la versión
         id: publicar
         env:
@@ -107,13 +107,29 @@ jobs:
 
           umask 077
           env_dir=$(mktemp -d)
-          trap 'rm -f "$env_dir/production.env" "$env_dir/publicacion.json"; rmdir "$env_dir"' EXIT
+          trap 'rm -f "$env_dir/production.env" "$env_dir/publicacion.json" "$env_dir/sesion.json"; rmdir "$env_dir"' EXIT
           vercel env pull "$env_dir/production.env" --environment production \
             --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" --yes
           node --env-file="$env_dir/production.env" scripts/migrar-vercel-ci.mjs
-          vercel deploy --prebuilt --prod --yes --regions iad1 --scope "$VERCEL_TEAM_SLUG" \
+          vercel deploy --prebuilt --prod --skip-domain --yes --regions iad1 --scope "$VERCEL_TEAM_SLUG" \
             --token "$VERCEL_TOKEN" --meta "inventarioCommit=$GITHUB_SHA" --json > "$env_dir/publicacion.json"
           deployment_id=$(jq -er '.deployment.id' "$env_dir/publicacion.json")
+          candidato=$(jq -er '.deployment.url' "$env_dir/publicacion.json")
+          vercel curl "$candidato/ready" --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" -- \
+            --fail --silent --show-error --retry 4 --retry-all-errors --max-time 15 \
+            | jq -e '.database == "connected"'
+          vercel curl "$candidato/" --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" -- \
+            --fail --silent --show-error --max-time 15 --output /dev/null
+          estado=$(vercel curl "$candidato/api/sesion" --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" -- \
+            --silent --show-error --max-time 15 --output "$env_dir/sesion.json" --write-out '%{http_code}')
+          test "$estado" = 401
+          jq -e '.codigo == "sesion_requerida"' "$env_dir/sesion.json"
+
+          if [ "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo 'Hay un commit de main más reciente. Se conserva el alias actual.'
+            exit 0
+          fi
+          vercel promote "$deployment_id" --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" --yes
           vercel inspect "$VERCEL_APP_URL" --json --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" \
             | jq -e --arg id "$deployment_id" '.id == $id and .readyState == "READY"'
           echo 'publicado=true' >> "$GITHUB_OUTPUT"
