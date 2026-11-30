@@ -1,11 +1,12 @@
 ---
+import Icono from '../../components/Icono.astro';
 import InventarioLayout from '../../layouts/InventarioLayout.astro';
 import { estadosDisponibilidad } from '../../lib/disponibilidad';
 ---
 
 <InventarioLayout title="Disponibilidad interna">
   <section class="flujo" aria-labelledby="titulo-disponibilidad">
-    <a class="volver" href="/inventario/">Volver al inventario</a>
+    <a class="volver" href="/inventario/"><Icono nombre="atras" /> Volver al inventario</a>
     <h1 id="titulo-disponibilidad">Disponibilidad interna</h1>
     <p id="sin-elemento" class="aviso" hidden>Selecciona un elemento activo en el inventario.</p>
     <a id="otro-pendiente" class="boton secundario" href="/inventario/disponibilidad/" hidden>
@@ -20,20 +21,20 @@ import { estadosDisponibilidad } from '../../lib/disponibilidad';
       <form id="formulario-disponibilidad" class="formulario" method="post" hidden>
         <div class="campo">
           <label for="estado">Estado de disponibilidad</label>
-          <select id="estado" required>
+          <select id="estado" name="estado" required>
             <option value="">Selecciona un estado</option>
             {Object.entries(estadosDisponibilidad).map(([valor, etiqueta]) => <option value={valor}>{etiqueta}</option>)}
           </select>
         </div>
-        <button type="submit">Confirmar disponibilidad</button>
+        <button type="submit"><Icono nombre="confirmar" /> Confirmar disponibilidad</button>
       </form>
       <p id="aviso-disponibilidad" class="aviso" role="status" hidden></p>
       <p id="error-disponibilidad" class="error" role="alert" tabindex="-1" hidden></p>
-      <button id="reintentar-estado" class="secundario" type="button" hidden>Reintentar consulta del estado</button>
+      <button id="reintentar-estado" class="secundario" type="button" hidden><Icono nombre="reintentar" /> Reintentar consulta del estado</button>
       <div id="pendiente-disponibilidad" class="flujo" hidden>
         <p id="estado-pendiente"></p>
-        <button id="consultar-pendiente" type="button">Consultar confirmación</button>
-        <button id="reenviar-disponibilidad" type="button" hidden>Reenviar este cambio</button>
+        <button id="consultar-pendiente" type="button"><Icono nombre="reintentar" /> Consultar confirmación</button>
+        <button id="reenviar-disponibilidad" type="button" hidden><Icono nombre="reintentar" /> Reenviar este cambio</button>
       </div>
     </section>
   </section>

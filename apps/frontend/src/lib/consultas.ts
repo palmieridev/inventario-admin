@@ -39,6 +39,10 @@ export function consultarExistencias() {
   return solicitar<FilaExistencia[]>('/inventario/existencias');
 }
 
+export function consultarJornadasAbiertas() {
+  return solicitar<JornadaAbierta[]>('/inventario/jornadas');
+}
+
 export function consultarJornadas() {
   return solicitar<JornadaHistorial[]>('/inventario/jornadas/historial');
 }

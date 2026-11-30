@@ -1,18 +1,19 @@
 ---
+import Icono from '../../components/Icono.astro';
 import InventarioLayout from '../../layouts/InventarioLayout.astro';
 import { categorias } from '../../lib/catalogo';
 ---
 
 <InventarioLayout title="Administrar elemento">
   <section class="flujo">
-    <a class="volver" href="/inventario/">Volver al inventario</a>
+    <a class="volver" href="/inventario/"><Icono nombre="atras" /> Volver al inventario</a>
     <h1 id="titulo-elemento">Nuevo elemento</h1>
     <p id="elemento-no-disponible" class="aviso" hidden>El elemento seleccionado no está disponible en tu catálogo.</p>
     <div id="sin-unidades" class="panel flujo" hidden>
       <p>Agrega una unidad de control para registrar el elemento.</p>
-      <a class="boton" href="/inventario/unidades/?nueva">Nueva unidad</a>
+      <a class="boton" href="/inventario/unidades/?nueva"><Icono nombre="agregar" /> Nueva unidad</a>
     </div>
-    <form id="formulario-elemento" class="panel formulario" method="post" hidden>
+    <form id="formulario-elemento" class="panel formulario" method="post" autocomplete="off" hidden>
       <div class="campo">
         <label for="nombre-elemento">Nombre</label>
         <input id="nombre-elemento" name="nombre" required aria-describedby="error-nombre-elemento" />
@@ -20,7 +21,7 @@ import { categorias } from '../../lib/catalogo';
       </div>
       <div class="campo">
         <label for="variante">Variante (opcional)</label>
-        <input id="variante" name="variante" placeholder="Ej. verde o 500 ml" aria-describedby="error-variante" />
+        <input id="variante" name="variante" placeholder="Ej. verde o 500 ml…" aria-describedby="error-variante" />
         <p id="error-variante" class="error" role="alert" hidden></p>
       </div>
       <div class="campo">
@@ -45,7 +46,7 @@ import { categorias } from '../../lib/catalogo';
         </select>
       </div>
       <p id="error-elemento" class="error" role="alert" hidden></p>
-      <button type="submit">Guardar elemento</button>
+      <button type="submit"><Icono nombre="confirmar" /> Guardar elemento</button>
       <p id="confirmacion-elemento" class="aviso" role="status" hidden></p>
     </form>
   </section>

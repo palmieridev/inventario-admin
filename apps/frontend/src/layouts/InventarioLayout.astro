@@ -1,5 +1,6 @@
 ---
 import BaseLayout from './BaseLayout.astro';
+import Icono from '../components/Icono.astro';
 
 interface Props {
   title: string;
@@ -9,9 +10,12 @@ const { title } = Astro.props;
 ---
 
 <BaseLayout title={title + ' · Inventario Admin'}>
+  <a class="salto" href="#contenido-principal">Saltar al contenido</a>
   <main class="contenedor">
     <p id="estado-sesion" role="status">Comprobando acceso…</p>
-    <button id="reintentar-carga" type="button" class="secundario" hidden>Volver a cargar</button>
+    <button id="reintentar-carga" type="button" class="secundario" data-recargar hidden>
+      <Icono nombre="reintentar" /> Volver a cargar
+    </button>
     <noscript>Activa JavaScript para consultar el inventario.</noscript>
     <div id="contenido-interno" hidden>
       <header class="barra">
@@ -20,11 +24,11 @@ const { title } = Astro.props;
           <span id="nombre-cuenta"></span>
           <small id="rol-cuenta"></small>
         </div>
-        <button id="cerrar-sesion" type="button" class="secundario">Cerrar sesión</button>
+        <button id="cerrar-sesion" type="button" class="discreto"><Icono nombre="salida" /> Cerrar sesión</button>
       </header>
       <p id="error-salida" class="error" role="alert" hidden></p>
       <p id="aviso-cuenta" class="aviso aviso-cuenta" role="status" hidden></p>
-      <slot />
+      <div id="contenido-principal" tabindex="-1"><slot /></div>
     </div>
   </main>
 </BaseLayout>
@@ -33,5 +37,7 @@ const { title } = Astro.props;
   import { recargarAlVolver } from '../lib/sesion';
 
   recargarAlVolver();
-  document.querySelector('#reintentar-carga')?.addEventListener('click', () => location.reload());
+  for (const boton of document.querySelectorAll('[data-recargar]')) {
+    boton.addEventListener('click', () => location.reload());
+  }
 </script>

@@ -1,0 +1,11 @@
+---
+import Icono from './Icono.astro';
+---
+
+<div id="sin-jornada" class="aviso aviso-alerta flujo" hidden>
+  <p><strong>Sin jornada abierta.</strong> El conteo inicial y los movimientos estarán disponibles cuando haya una jornada abierta en tu negocio.</p>
+  <div class="acciones">
+    <button type="button" class="secundario" data-recargar><Icono nombre="reintentar" /> Volver a consultar</button>
+    <a class="boton discreto" href="/inventario/historial/"><Icono nombre="historial" /> Ver historial</a>
+  </div>
+</div>
