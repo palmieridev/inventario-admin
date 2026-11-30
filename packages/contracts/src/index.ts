@@ -144,3 +144,31 @@ export interface MovimientoConfirmado {
   observacion: string | null;
   lineas: LineaConfirmada[];
 }
+
+export interface JornadaHistorial extends JornadaAbierta {
+  cerradaEn: string | null;
+}
+
+export interface FiltrosHistorialMovimientos {
+  jornadaId?: string;
+  elementoId?: string;
+  tipo?: TipoMovimiento;
+  /** Cursor devuelto por la página anterior para los mismos filtros. */
+  cursor?: string;
+}
+
+export interface LineaHistorial extends LineaConfirmada {
+  nombre: string;
+  variante: string | null;
+  simbolo: string;
+}
+
+export interface MovimientoHistorial extends MovimientoConfirmado {
+  autorNombre: string;
+  lineas: LineaHistorial[];
+}
+
+export interface RespuestaHistorialMovimientos {
+  movimientos: MovimientoHistorial[];
+  siguienteCursor: string | null;
+}

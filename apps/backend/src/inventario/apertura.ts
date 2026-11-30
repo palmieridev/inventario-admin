@@ -1,5 +1,6 @@
 import type {
-  AperturaConfirmada, Existencia as ExistenciaRespuesta, ExistenciaPorElemento, JornadaAbierta, RegistroApertura,
+  AperturaConfirmada, Existencia as ExistenciaRespuesta, ExistenciaPorElemento, JornadaAbierta,
+  JornadaHistorial, RegistroApertura,
 } from '@inventario/contracts';
 import type { Pool } from 'pg';
 import {
@@ -8,6 +9,7 @@ import {
   type BuscarExistenciaRow,
 } from '../db/consultas/apertura_sql.js';
 import { bloquearElemento, leerUnidadBloqueada } from '../db/consultas/catalogo_sql.js';
+import { listarJornadasHistorial } from '../db/consultas/historial_sql.js';
 import { enTransaccion } from '../db/transaccion.js';
 import { autorizar, type IdentidadInventario } from '../acceso/identidad.js';
 import { cantidadDecimal, ErrorInventario, identificador, invalidos, objeto } from './validacion.js';
@@ -49,6 +51,16 @@ export function crearServicioApertura(pool: Pool) {
         const { negocioId } = await autorizar(cliente, identidad);
         const jornadas = await listarJornadasAbiertas(cliente, { negocioId });
         return jornadas.map(({ id, iniciadaEn }) => ({ id, iniciadaEn: iniciadaEn.toISOString() }));
+      });
+    },
+
+    listarJornadasHistorial(identidad: IdentidadInventario): Promise<JornadaHistorial[]> {
+      return enTransaccion(pool, async (cliente) => {
+        const { negocioId } = await autorizar(cliente, identidad);
+        const jornadas = await listarJornadasHistorial(cliente, { negocioId });
+        return jornadas.map(({ id, iniciadaEn, cerradaEn }) => ({
+          id, iniciadaEn: iniciadaEn.toISOString(), cerradaEn: cerradaEn?.toISOString() ?? null,
+        }));
       });
     },
 

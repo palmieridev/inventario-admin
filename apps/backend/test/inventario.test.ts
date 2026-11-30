@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import type { JornadaHistorial, RespuestaHistorialMovimientos } from '@inventario/contracts';
 import pg from 'pg';
 import { prepararClave } from '../src/acceso/credenciales.js';
 import { createApp } from '../src/app.js';
@@ -968,4 +969,172 @@ test('lista saldos exactos por variante con los permisos de la consulta singular
   const idsAdmin = respuestaAdmin.json().map((fila: { elementoId: string }) => fila.elementoId);
   assert.deepEqual(idsAdmin, [dulce.id, inactiva.id, natural.id, pendiente.id]);
   assert(!idsAdmin.includes(ajena.id));
+});
+
+test('filtra el historial por jornada, elemento y tipo sin perder autores ni líneas inactivas', async () => {
+  const puesto = await negocio('Puesto con historial');
+  const otro = await negocio('Puesto vecino con historial');
+  await asignarCuenta(puesto.admin, 'admin.historial');
+  await asignarCuenta(puesto.staff, 'staff.historial');
+  await asignarCuenta(otro.staff, 'staff.vecino.historial');
+  const admin = await iniciarSesion('admin.historial', '192.0.2.31');
+  const staff = await iniciarSesion('staff.historial', '192.0.2.31');
+  const vecino = await iniciarSesion('staff.vecino.historial', '192.0.2.31');
+
+  const pieza = await catalogo.crearUnidad(puesto.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
+  const bebida = { categoria: 'bebida', nombre: 'Agua', unidadId: pieza.id };
+  const dulce = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Dulce' });
+  const natural = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Natural' });
+  const jornadaPasada = await abrirJornada(puesto.id);
+  const iniciadaEn = '2026-10-01T14:00:00.000Z';
+  const cerradaEn = '2026-10-01T22:00:00.000Z';
+  await pool.query('UPDATE jornadas SET iniciada_en = $2 WHERE id = $1', [jornadaPasada, iniciadaEn]);
+
+  for (const elementoId of [dulce.id, natural.id]) {
+    await inventario.registrarApertura(puesto.staff, {
+      elementoId, unidadId: pieza.id, jornadaId: jornadaPasada, cantidad: '10', claveReintento: randomUUID(),
+    });
+  }
+  const compra = await movimientos.registrar(puesto.admin, {
+    tipo: 'compra', jornadaId: jornadaPasada, claveReintento: randomUUID(),
+    lineas: [{ elementoId: dulce.id, unidadId: pieza.id, cantidad: '5' }],
+  });
+  const merma = await movimientos.registrar(puesto.staff, {
+    tipo: 'merma', motivo: 'deterioro', observacion: 'Envases dañados', jornadaId: jornadaPasada,
+    claveReintento: randomUUID(),
+    lineas: [{ elementoId: dulce.id, unidadId: pieza.id, cantidad: '2' },
+      { elementoId: natural.id, unidadId: pieza.id, cantidad: '1' }],
+  });
+  await pool.query('UPDATE jornadas SET cerrada_en = $2 WHERE id = $1', [jornadaPasada, cerradaEn]);
+  const jornadaActual = await abrirJornada(puesto.id);
+  const consumo = await movimientos.registrar(puesto.staff, {
+    tipo: 'consumo', motivo: 'personal', jornadaId: jornadaActual, claveReintento: randomUUID(),
+    lineas: [{ elementoId: dulce.id, unidadId: pieza.id, cantidad: '1' }],
+  });
+  const jornadaVecina = await abrirJornada(otro.id);
+  const unidadVecina = await catalogo.crearUnidad(otro.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
+  const bebidaVecina = await catalogo.crearElemento(otro.admin, { ...bebida, unidadId: unidadVecina.id });
+  const lineaVecina = { elementoId: bebidaVecina.id, unidadId: unidadVecina.id, cantidad: '1' };
+  await inventario.registrarApertura(otro.staff, {
+    ...lineaVecina, jornadaId: jornadaVecina, claveReintento: randomUUID(),
+  });
+  const compraVecina = await movimientos.registrar(otro.staff, {
+    tipo: 'compra', jornadaId: jornadaVecina, claveReintento: randomUUID(), lineas: [lineaVecina],
+  });
+  const jornadaFutura = randomUUID();
+  await pool.query("INSERT INTO jornadas (id, negocio_id, iniciada_en) VALUES ($1, $2, now() + interval '1 day')",
+    [jornadaFutura, puesto.id]);
+  await catalogo.modificarElemento(puesto.admin, dulce.id, { ...dulce, activo: false });
+
+  await pool.query('UPDATE usuarios SET activo = false WHERE id = $1', [puesto.admin]);
+  const baseMovimientos = '/api/inventario/movimientos';
+  const baseJornadas = '/api/inventario/jornadas';
+  const get = (url: string, cookie?: string) =>
+    app.inject({ method: 'GET', url, headers: cookie ? { cookie } : {} });
+  const historial = async (filtros: Record<string, string> = {}, cookie = staff.cookie) => {
+    const consulta = new URLSearchParams(filtros);
+    const respuesta = await get(baseMovimientos + (consulta.size ? '?' + consulta : ''), cookie);
+    assert.equal(respuesta.statusCode, 200, respuesta.body);
+    return respuesta.json<RespuestaHistorialMovimientos>();
+  };
+  assert.equal((await get(baseMovimientos)).statusCode, 401);
+  assert.equal((await get(baseJornadas + '/historial')).statusCode, 401);
+
+  const completo = await historial();
+  assert.deepEqual(completo.movimientos.map(({ operacionId }) => operacionId),
+    [consumo.operacionId, merma.operacionId, compra.operacionId]);
+  assert.equal(completo.movimientos.at(-1)?.autorNombre, 'Encargado');
+  assert.deepEqual((await historial({ jornadaId: jornadaPasada })).movimientos.map(({ operacionId }) => operacionId),
+    [merma.operacionId, compra.operacionId]);
+  assert.deepEqual((await historial({ elementoId: natural.id })).movimientos.map(({ operacionId }) => operacionId),
+    [merma.operacionId]);
+
+  const filtrado = await historial({ jornadaId: jornadaPasada, elementoId: dulce.id, tipo: 'merma' });
+  assert.deepEqual(filtrado, {
+    movimientos: [{
+      ...merma,
+      autorNombre: 'Personal',
+      lineas: merma.lineas.map((linea) => ({
+        ...linea, nombre: 'Agua', simbolo: 'pza', variante: linea.elementoId === dulce.id ? 'Dulce' : 'Natural',
+      })),
+    }],
+    siguienteCursor: null,
+  });
+  const detalle = await get(baseMovimientos + '/' + merma.operacionId, staff.cookie);
+  assert.equal(detalle.statusCode, 200, detalle.body);
+  assert.deepEqual(detalle.json(), merma);
+
+  const jornadas = await get(baseJornadas + '/historial', staff.cookie);
+  assert.equal(jornadas.statusCode, 200, jornadas.body);
+  const [abierta, cerrada] = jornadas.json<JornadaHistorial[]>();
+  assert.deepEqual(jornadas.json<JornadaHistorial[]>().map(({ id }) => id), [jornadaActual, jornadaPasada]);
+  assert.equal(abierta?.cerradaEn, null);
+  assert.deepEqual(cerrada, { id: jornadaPasada, iniciadaEn, cerradaEn });
+  assert.deepEqual((await get(baseJornadas, staff.cookie)).json(),
+    [{ id: jornadaActual, iniciadaEn: abierta?.iniciadaEn }]);
+  assert.deepEqual((await get(baseJornadas + '/historial', vecino.cookie)).json().map(({ id }: { id: string }) => id),
+    [jornadaVecina]);
+
+  const vacio = { movimientos: [], siguienteCursor: null };
+  assert.deepEqual((await historial({}, vecino.cookie)).movimientos.map(({ operacionId }) => operacionId),
+    [compraVecina.operacionId]);
+  assert.deepEqual(await historial({ jornadaId: jornadaVecina }), vacio);
+  assert.deepEqual(await historial({ elementoId: dulce.id }, vecino.cookie), vacio);
+  assert.deepEqual(await historial({ cursor: merma.operacionId }, vecino.cookie), vacio);
+  assert.equal((await get(baseMovimientos + '/' + merma.operacionId, vecino.cookie)).statusCode, 404);
+
+  for (const filtro of ['jornadaId=incorrecto', 'elementoId=incorrecto', 'tipo=apertura', 'cursor=incorrecto',
+    'tipo=merma&tipo=compra']) {
+    assert.equal((await get(baseMovimientos + '?' + filtro, staff.cookie)).statusCode, 400);
+  }
+  // Conserva la lectura para admin y aplica la revocación en las dos rutas.
+  assert.equal((await get(baseMovimientos, admin.cookie)).statusCode, 401);
+  assert.equal((await get(baseJornadas + '/historial', admin.cookie)).statusCode, 401);
+  await pool.query('UPDATE usuarios SET activo = true WHERE id = $1', [puesto.admin]);
+  const adminVigente = await iniciarSesion('admin.historial', '192.0.2.31');
+  assert.deepEqual(await historial({}, adminVigente.cookie), completo);
+  assert.deepEqual((await get(baseJornadas + '/historial', adminVigente.cookie)).json(), jornadas.json());
+});
+
+test('pagina cronológicamente sin omitir empates ni perder la precisión del cursor', async () => {
+  const puesto = await negocio('Puesto con historial paginado');
+  await asignarCuenta(puesto.staff, 'staff.paginas');
+  const { cookie } = await iniciarSesion('staff.paginas', '192.0.2.32');
+  const jornadaId = await abrirJornada(puesto.id);
+  const pieza = await catalogo.crearUnidad(puesto.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
+  const { id: elementoId } = await catalogo.crearElemento(puesto.admin, {
+    categoria: 'empaque', nombre: 'Vaso', unidadId: pieza.id,
+  });
+  await inventario.registrarApertura(puesto.staff, {
+    elementoId, unidadId: pieza.id, jornadaId, cantidad: '0', claveReintento: randomUUID(),
+  });
+  const registrarCompra = () => movimientos.registrar(puesto.staff, {
+    tipo: 'compra', jornadaId, claveReintento: randomUUID(),
+    lineas: [{ elementoId, unidadId: pieza.id, cantidad: '1' }],
+  });
+  const confirmados: { operacionId: string; fraccion: string }[] = [];
+  for (let indice = 0; indice < 52; indice++) {
+    const { operacionId } = await registrarCompra();
+    const fraccion = indice < 48 ? '000900' : indice < 51 ? '000600' : '000300';
+    confirmados.push({ operacionId, fraccion });
+    await pool.query('UPDATE operaciones_inventario SET registrada_en = $2 WHERE id = $1',
+      [operacionId, '2026-11-01T20:00:00.' + fraccion + 'Z']);
+  }
+  const ids = confirmados.sort((a, b) =>
+    b.fraccion.localeCompare(a.fraccion) || b.operacionId.localeCompare(a.operacionId))
+    .map(({ operacionId }) => operacionId);
+  const listar = async (cursor?: string) => {
+    const query = new URLSearchParams({ tipo: 'compra', jornadaId, elementoId });
+    if (cursor) query.set('cursor', cursor);
+    const respuesta = await app.inject({ method: 'GET', url: '/api/inventario/movimientos?' + query, headers: { cookie } });
+    assert.equal(respuesta.statusCode, 200, respuesta.body);
+    return respuesta.json<RespuestaHistorialMovimientos>();
+  };
+  const primera = await listar();
+  assert.deepEqual(primera.movimientos.map(({ operacionId }) => operacionId), ids.slice(0, 50));
+  assert(primera.siguienteCursor);
+  await registrarCompra();
+  const segunda = await listar(primera.siguienteCursor);
+  assert.deepEqual(segunda.movimientos.map(({ operacionId }) => operacionId), ids.slice(50));
+  assert.equal(segunda.siguienteCursor, null);
 });

@@ -1,4 +1,6 @@
-import type { AperturaConfirmada, Existencia, ExistenciaPorElemento } from '@inventario/contracts';
+import type {
+  AperturaConfirmada, Existencia, ExistenciaPorElemento, JornadaHistorial, RespuestaHistorialMovimientos,
+} from '@inventario/contracts';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { identidadSesion } from '../acceso/rutas-sesion.js';
@@ -14,6 +16,8 @@ export function registrarRutasInventario(app: FastifyInstance, pool: Pool): void
   const movimientos = crearServicioMovimientos(pool);
   app.post('/inventario/movimientos', async (request) =>
     movimientos.registrar(identidadSesion(request), request.body));
+  app.get<{ Reply: RespuestaHistorialMovimientos }>('/inventario/movimientos', async (request) =>
+    movimientos.listarHistorial(identidadSesion(request), request.query));
   app.get<ParametrosId>('/inventario/movimientos/:id', async (request) =>
     movimientos.consultar(identidadSesion(request), request.params.id));
   const catalogo = crearCatalogo(pool);
@@ -40,6 +44,9 @@ export function registrarRutasInventario(app: FastifyInstance, pool: Pool): void
     catalogo.modificarElemento(identidadSesion(request), request.params.id, request.body));
 
   app.get('/inventario/jornadas', async (request) => inventario.listarJornadasAbiertas(identidadSesion(request)));
+
+  app.get<{ Reply: JornadaHistorial[] }>('/inventario/jornadas/historial', async (request) =>
+    inventario.listarJornadasHistorial(identidadSesion(request)));
 
   app.get<{ Reply: ExistenciaPorElemento[] }>('/inventario/existencias', async (request) =>
     inventario.listarExistencias(identidadSesion(request)));
