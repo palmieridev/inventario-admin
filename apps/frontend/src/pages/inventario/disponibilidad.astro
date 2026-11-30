@@ -1,0 +1,203 @@
+---
+import InventarioLayout from '../../layouts/InventarioLayout.astro';
+import { estadosDisponibilidad } from '../../lib/disponibilidad';
+---
+
+<InventarioLayout title="Disponibilidad interna">
+  <section class="flujo" aria-labelledby="titulo-disponibilidad">
+    <a class="volver" href="/inventario/">Volver al inventario</a>
+    <h1 id="titulo-disponibilidad">Disponibilidad interna</h1>
+    <p id="sin-elemento" class="aviso" hidden>Selecciona un elemento activo en el inventario.</p>
+    <a id="otro-pendiente" class="boton secundario" href="/inventario/disponibilidad/" hidden>
+      Revisar el cambio pendiente de otro elemento
+    </a>
+    <section id="detalle-disponibilidad" class="panel flujo" aria-labelledby="nombre-elemento" hidden>
+      <h2 id="nombre-elemento"></h2>
+      <div>
+        <p id="estado-confirmado"></p>
+        <time id="fecha-disponibilidad" class="texto-secundario" hidden></time>
+      </div>
+      <form id="formulario-disponibilidad" class="formulario" method="post" hidden>
+        <div class="campo">
+          <label for="estado">Estado de disponibilidad</label>
+          <select id="estado" required>
+            <option value="">Selecciona un estado</option>
+            {Object.entries(estadosDisponibilidad).map(([valor, etiqueta]) => <option value={valor}>{etiqueta}</option>)}
+          </select>
+        </div>
+        <button type="submit">Confirmar disponibilidad</button>
+      </form>
+      <p id="aviso-disponibilidad" class="aviso" role="status" hidden></p>
+      <p id="error-disponibilidad" class="error" role="alert" tabindex="-1" hidden></p>
+      <div id="pendiente-disponibilidad" class="flujo" hidden>
+        <p id="estado-pendiente"></p>
+        <button id="consultar-pendiente" type="button">Consultar confirmación</button>
+        <button id="reenviar-disponibilidad" type="button" hidden>Reenviar este cambio</button>
+      </div>
+    </section>
+  </section>
+</InventarioLayout>
+
+<script>
+  import type { Elemento } from '@inventario/contracts';
+  import { ErrorApi, solicitar } from '../../lib/api';
+  import { fechaJornada } from '../../lib/cantidades';
+  import { nombreElemento } from '../../lib/catalogo';
+  import {
+    claveDisponibilidad, confirmarDisponibilidad, consultarDisponibilidad, esEstadoDisponibilidad,
+    estadosDisponibilidad, type CambioDisponibilidad, type DisponibilidadConfirmada,
+  } from '../../lib/disponibilidad';
+  import { conSesion, mensajeError, mostrarAviso, revisarSesion } from '../../lib/sesion';
+
+  interface Intento {
+    elementoId: string;
+    nombre: string;
+    cambio: CambioDisponibilidad;
+  }
+
+  const rechazos = new Set(['datos_invalidos', 'acceso_denegado', 'no_encontrado', 'elemento_inactivo', 'reintento_distinto']);
+
+  void conSesion(async (sesion) => {
+    const claveLocal = claveDisponibilidad(sesion);
+    function leerIntento(): Intento | undefined {
+      const datos = localStorage.getItem(claveLocal);
+      return datos ? JSON.parse(datos) as Intento : undefined;
+    }
+
+    const guardado = leerIntento();
+    const elementoId = new URLSearchParams(location.search).get('elemento') ?? guardado?.elementoId;
+    let pendiente = guardado?.elementoId === elementoId ? guardado : undefined;
+    const otroPendiente = document.querySelector<HTMLAnchorElement>('#otro-pendiente')!;
+    otroPendiente.hidden = !guardado || Boolean(pendiente);
+
+    const sinElemento = document.querySelector<HTMLElement>('#sin-elemento')!;
+    if (!elementoId) {
+      sinElemento.hidden = false;
+      return;
+    }
+
+    const [catalogo, disponibilidades] = await Promise.all([
+      solicitar<Elemento[]>('/inventario/elementos'),
+      consultarDisponibilidad(),
+    ]);
+    const elemento = catalogo.find(({ id }) => id === elementoId);
+    if (!elemento?.activo && !pendiente) {
+      sinElemento.hidden = false;
+      return;
+    }
+
+    const nombre = elemento ? nombreElemento(elemento) : pendiente!.nombre;
+    document.querySelector<HTMLElement>('#nombre-elemento')!.textContent = nombre;
+    document.querySelector<HTMLElement>('#detalle-disponibilidad')!.hidden = false;
+    const confirmado = document.querySelector<HTMLElement>('#estado-confirmado')!;
+    const fecha = document.querySelector<HTMLTimeElement>('#fecha-disponibilidad')!;
+    const formulario = document.querySelector<HTMLFormElement>('#formulario-disponibilidad')!;
+    const selector = document.querySelector<HTMLSelectElement>('#estado')!;
+    const aviso = document.querySelector<HTMLElement>('#aviso-disponibilidad')!;
+    const errorOperacion = document.querySelector<HTMLElement>('#error-disponibilidad')!;
+    const panel = document.querySelector<HTMLElement>('#pendiente-disponibilidad')!;
+    const solicitudPendiente = document.querySelector<HTMLElement>('#estado-pendiente')!;
+    const consultar = document.querySelector<HTMLButtonElement>('#consultar-pendiente')!;
+    const reenviar = document.querySelector<HTMLButtonElement>('#reenviar-disponibilidad')!;
+    let disponibilidad = disponibilidades.find((fila) => fila.elementoId === elementoId);
+    let enviando = false;
+
+    function mostrarConfirmado(fila?: DisponibilidadConfirmada) {
+      confirmado.textContent = fila ? 'Disponibilidad confirmada: ' + estadosDisponibilidad[fila.estado]
+        : 'Disponibilidad sin confirmar';
+      fecha.hidden = !fila;
+      if (fila) {
+        fecha.dateTime = fila.actualizadaEn;
+        fecha.textContent = 'Actualizada: ' + fechaJornada.format(new Date(fila.actualizadaEn));
+        selector.value = fila.estado;
+      }
+    }
+
+    function mostrarPendiente(intento: Intento, puedeReenviar = false) {
+      formulario.hidden = true;
+      panel.hidden = false;
+      solicitudPendiente.textContent = 'Cambio pendiente: ' + estadosDisponibilidad[intento.cambio.estado];
+      consultar.hidden = puedeReenviar;
+      reenviar.hidden = !puedeReenviar;
+      mostrarAviso(aviso, puedeReenviar
+        ? 'El servidor aún no encuentra este cambio. Revisa el estado antes de reenviarlo.'
+        : 'Consulta si el servidor confirmó este cambio.');
+    }
+
+    async function enviar(intento: Intento, modo: 'nuevo' | 'consultar' | 'reenviar') {
+      if (enviando) return;
+      enviando = true;
+      formulario.hidden = true;
+      panel.hidden = true;
+      mostrarAviso(errorOperacion, '');
+      mostrarAviso(aviso, modo === 'consultar' ? 'Consultando confirmación…' : 'Esperando confirmación del servidor…');
+      try {
+        await navigator.locks.request(claveLocal, async () => {
+          const previo = leerIntento();
+          if (modo === 'nuevo' ? Boolean(previo) : previo?.cambio.claveReintento !== intento.cambio.claveReintento) {
+            // Otra pestaña inició o resolvió un cambio de esta cuenta.
+            location.reload();
+            return;
+          }
+          if (modo === 'nuevo') {
+            localStorage.setItem(claveLocal, JSON.stringify(intento));
+            pendiente = intento;
+          }
+          try {
+            const fila = await confirmarDisponibilidad(intento.elementoId, modo === 'consultar'
+              ? { ...intento.cambio, soloConfirmada: true } : intento.cambio);
+            localStorage.removeItem(claveLocal);
+            pendiente = undefined;
+            // Una confirmación recuperada puede corresponder a un cambio anterior al estado consultado.
+            if (!disponibilidad || Date.parse(fila.actualizadaEn) >= Date.parse(disponibilidad.actualizadaEn)) {
+              disponibilidad = fila;
+            }
+            mostrarConfirmado(disponibilidad);
+            mostrarAviso(aviso, 'Cambio confirmado: ' + estadosDisponibilidad[fila.estado] + '.');
+            formulario.hidden = !elemento?.activo;
+          } catch (error) {
+            if (error instanceof ErrorApi && rechazos.has(error.codigo)) {
+              localStorage.removeItem(claveLocal);
+              pendiente = undefined;
+            }
+            throw error;
+          }
+        });
+      } catch (error) {
+        if (revisarSesion(error)) return;
+        if (modo === 'consultar' && error instanceof ErrorApi &&
+          error.estado === 409 && error.codigo === 'disponibilidad_no_confirmada') {
+          mostrarPendiente(intento, true);
+          reenviar.focus();
+          return;
+        }
+        if (pendiente) mostrarPendiente(pendiente);
+        else {
+          mostrarAviso(aviso, '');
+          formulario.hidden = !elemento?.activo;
+        }
+        mostrarAviso(errorOperacion, mensajeError(error));
+        errorOperacion.focus();
+      } finally {
+        enviando = false;
+      }
+    }
+
+    mostrarConfirmado(disponibilidad);
+    if (pendiente) mostrarPendiente(pendiente);
+    formulario.hidden = !elemento?.activo || Boolean(guardado);
+
+    formulario.addEventListener('submit', (evento) => {
+      evento.preventDefault();
+      const estado = selector.value;
+      if (!esEstadoDisponibilidad(estado)) return;
+      void enviar({ elementoId, nombre, cambio: { estado, claveReintento: crypto.randomUUID() } }, 'nuevo');
+    });
+    consultar.addEventListener('click', () => {
+      if (pendiente) void enviar(pendiente, 'consultar');
+    });
+    reenviar.addEventListener('click', () => {
+      if (pendiente) void enviar(pendiente, 'reenviar');
+    });
+  });
+</script>

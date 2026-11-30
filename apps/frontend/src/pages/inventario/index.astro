@@ -29,9 +29,16 @@ import { categorias } from '../../lib/catalogo';
       </div>
     </div>
     <div class="acciones">
-      <p id="estado-existencias" class="texto-secundario" role="status">Consultando existencias…</p>
+      <p id="estado-existencias" class="texto-secundario" role="status" hidden></p>
       <button id="reintentar-existencias" type="button" class="secundario" hidden>Reintentar existencias</button>
     </div>
+    <div id="consulta-disponibilidad" class="acciones" hidden>
+      <p id="estado-disponibilidad" class="texto-secundario" role="status"></p>
+      <button id="reintentar-disponibilidad" type="button" class="secundario" hidden>Reintentar disponibilidad</button>
+    </div>
+    <a id="disponibilidad-pendiente" class="boton secundario" href="/inventario/disponibilidad/" hidden>
+      Revisar cambio de disponibilidad pendiente
+    </a>
     <p id="resumen-catalogo" class="texto-secundario" role="status"></p>
     <ul id="lista-elementos" class="lista"></ul>
     <template id="fila-elemento">
@@ -43,6 +50,10 @@ import { categorias } from '../../lib/catalogo';
           <time class="texto-secundario" hidden></time>
         </a>
         <a class="boton secundario editar-elemento" hidden>Editar</a>
+        <div class="acciones-disponibilidad" hidden>
+          <p class="disponibilidad"></p>
+          <a class="boton secundario cambiar-disponibilidad">Cambiar disponibilidad</a>
+        </div>
       </li>
     </template>
   </section>
@@ -53,6 +64,9 @@ import { categorias } from '../../lib/catalogo';
   import { fechaJornada } from '../../lib/cantidades';
   import { cargarCatalogo, categorias, nombreElemento } from '../../lib/catalogo';
   import { consultarExistencias } from '../../lib/consultas';
+  import {
+    claveDisponibilidad, consultarDisponibilidad, estadosDisponibilidad, type DisponibilidadConfirmada,
+  } from '../../lib/disponibilidad';
   import { conSesion, mensajeError, mostrarAviso, revisarSesion } from '../../lib/sesion';
 
   function normalizar(texto: string): string {
@@ -70,7 +84,33 @@ import { categorias } from '../../lib/catalogo';
     const resumen = document.querySelector<HTMLElement>('#resumen-catalogo')!;
     const estado = document.querySelector<HTMLElement>('#estado-existencias')!;
     const reintentar = document.querySelector<HTMLButtonElement>('#reintentar-existencias')!;
+    const consultaDisponibilidad = document.querySelector<HTMLElement>('#consulta-disponibilidad')!;
+    const estadoDisponibilidad = document.querySelector<HTMLElement>('#estado-disponibilidad')!;
+    const reintentarDisponibilidad = document.querySelector<HTMLButtonElement>('#reintentar-disponibilidad')!;
+    const pendiente = document.querySelector<HTMLAnchorElement>('#disponibilidad-pendiente')!;
+    const claveLocal = claveDisponibilidad(sesion);
     let saldos: Map<string, Existencia | null> | undefined;
+    let disponibilidades: Map<string, DisponibilidadConfirmada> | undefined;
+
+    function revisarPendiente() {
+      pendiente.hidden = localStorage.getItem(claveLocal) === null;
+    }
+
+    async function cargarDisponibilidades() {
+      consultaDisponibilidad.hidden = false;
+      reintentarDisponibilidad.hidden = true;
+      mostrarAviso(estadoDisponibilidad, 'Consultando disponibilidad…');
+      try {
+        const filas = await consultarDisponibilidad();
+        disponibilidades = new Map(filas.map((fila) => [fila.elementoId, fila]));
+        filtrar();
+        consultaDisponibilidad.hidden = true;
+      } catch (error) {
+        if (revisarSesion(error)) return;
+        mostrarAviso(estadoDisponibilidad, 'No se pudo consultar la disponibilidad. ' + mensajeError(error));
+        reintentarDisponibilidad.hidden = false;
+      }
+    }
 
     async function cargarExistencias() {
       reintentar.hidden = true;
@@ -122,6 +162,17 @@ import { categorias } from '../../lib/catalogo';
         } else if (saldos) {
           saldo.textContent = existencia === null ? 'Sin conteo inicial' : 'Saldo sin información';
         }
+        if (elemento.activo) {
+          renglon.querySelector<HTMLElement>('.acciones-disponibilidad')!.hidden = false;
+          const etiqueta = renglon.querySelector<HTMLElement>('.disponibilidad')!;
+          const actual = disponibilidades?.get(elemento.id);
+          etiqueta.textContent = actual ? 'Disponibilidad: ' + estadosDisponibilidad[actual.estado]
+            : disponibilidades ? 'Disponibilidad sin confirmar' : '';
+          etiqueta.hidden = !disponibilidades;
+          const cambiar = renglon.querySelector<HTMLAnchorElement>('.cambiar-disponibilidad')!;
+          cambiar.href = '/inventario/disponibilidad/?' + new URLSearchParams({ elemento: elemento.id });
+          cambiar.setAttribute('aria-label', 'Cambiar disponibilidad de ' + nombreElemento(elemento));
+        }
         return renglon;
       }));
 
@@ -134,7 +185,27 @@ import { categorias } from '../../lib/catalogo';
     buscar.addEventListener('input', filtrar);
     categoria.addEventListener('change', filtrar);
     reintentar.addEventListener('click', () => void cargarExistencias());
+    reintentarDisponibilidad.addEventListener('click', () => void cargarDisponibilidades());
+    window.addEventListener('storage', (evento) => {
+      if (evento.key === claveLocal || evento.key === null) revisarPendiente();
+    });
+    revisarPendiente();
     filtrar();
     void cargarExistencias();
+    void cargarDisponibilidades();
   });
 </script>
+
+<style>
+  .acciones-disponibilidad {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid var(--borde);
+  }
+
+  .acciones-disponibilidad p { color: var(--tenue); }
+</style>
