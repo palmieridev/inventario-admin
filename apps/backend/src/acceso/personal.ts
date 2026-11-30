@@ -5,19 +5,8 @@ import {
 } from '../db/consultas/acceso_sql.js';
 import { enTransaccion } from '../db/transaccion.js';
 import { ErrorInventario, identificador, invalidos, objeto, texto } from '../inventario/validacion.js';
-import { nombreCuenta, prepararClave } from './credenciales.js';
+import { guardarCuenta, nombreCuenta, prepararClave } from './credenciales.js';
 import { autorizar, type IdentidadSesion } from './identidad.js';
-
-async function guardarCuenta<T>(operacion: () => Promise<T>): Promise<T> {
-  try {
-    return await operacion();
-  } catch (error) {
-    if (error instanceof Error && 'constraint' in error && error.constraint === 'usuarios_cuenta_key') {
-      throw new ErrorInventario('cuenta_ocupada', 'Elige otro nombre de cuenta.');
-    }
-    throw error;
-  }
-}
 
 export function crearServicioPersonal(pool: Pool) {
   return {

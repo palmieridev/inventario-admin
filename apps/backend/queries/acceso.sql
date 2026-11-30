@@ -39,6 +39,16 @@ SELECT usuario_id FROM sesiones WHERE huella = sqlc.arg(huella) FOR UPDATE;
 -- name: EliminarSesion :exec
 DELETE FROM sesiones WHERE huella = sqlc.arg(huella);
 
+-- name: CrearNegocio :one
+INSERT INTO negocios (nombre)
+VALUES (sqlc.arg(nombre))
+RETURNING id;
+
+-- name: CrearAdminInicial :one
+INSERT INTO usuarios (negocio_id, nombre, cuenta, clave_derivada, rol)
+VALUES (sqlc.arg(negocio_id), sqlc.arg(nombre), sqlc.arg(cuenta), sqlc.arg(clave_derivada), 'admin')
+RETURNING id;
+
 -- name: ListarPersonal :many
 SELECT id, nombre, cuenta, activo
 FROM usuarios

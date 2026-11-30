@@ -27,6 +27,14 @@ export interface AltaPersonal extends InicioSesion {
   nombre: string;
 }
 
+export interface AltaNegocio extends AltaPersonal {
+  nombreNegocio: string;
+}
+
+export interface NegocioRegistrado {
+  negocioId: string;
+}
+
 export interface CuentaPersonal {
   id: string;
   nombre: string;

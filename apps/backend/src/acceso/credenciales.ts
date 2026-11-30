@@ -1,5 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { invalidos, texto } from '../inventario/validacion.js';
+import { ErrorInventario, invalidos, texto } from '../inventario/validacion.js';
 
 const parametros = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 const salDeComparacion = randomBytes(16);
@@ -33,6 +33,17 @@ export async function prepararClave(valor: unknown): Promise<string> {
   const sal = randomBytes(16);
   const clave = await derivar(valor, sal);
   return sal.toString('hex') + ':' + clave.toString('hex');
+}
+
+export async function guardarCuenta<T>(operacion: () => Promise<T>): Promise<T> {
+  try {
+    return await operacion();
+  } catch (error) {
+    if (error instanceof Error && 'constraint' in error && error.constraint === 'usuarios_cuenta_key') {
+      throw new ErrorInventario('cuenta_ocupada', 'Elige otro nombre de cuenta.');
+    }
+    throw error;
+  }
 }
 
 export async function coincideClave(contrasena: string, almacenada?: string): Promise<boolean> {

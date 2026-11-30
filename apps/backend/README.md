@@ -18,18 +18,21 @@ Las consultas se escriben en `queries/*.sql` y sqlc usa las migraciones de Goose
 
 Las funciones generadas reciben el cliente de `pg`. Dentro de `enTransaccion`, se les pasa el mismo cliente reservado hasta confirmar o revertir la operación. Las cantidades y los saldos viajan como cadenas decimales, y PostgreSQL hace la aritmética con `numeric`.
 
-## Sesión y personal
+## Alta de negocios, sesión y personal
 
 Los cuerpos de solicitud se envían como JSON. Las cuentas se normalizan a minúsculas y son únicas, de modo que el servidor puede resolver el negocio desde el inicio de sesión. El nombre de cuenta admite de 3 a 64 letras sin acentos, números, puntos, guiones o guiones bajos. Debe comenzar con una letra o un número. La contraseña debe tener al menos 12 caracteres y ocupar hasta 256 bytes. Se deriva con scrypt y se guarda con una sal individual.
 
 | Método y ruta | Solicitud y resultado |
 | --- | --- |
+| `POST /api/negocios` | Recibe `{ nombreNegocio, nombre, cuenta, contrasena }` y devuelve HTTP 201 con `{ negocioId }`. Disponible sin sesión. |
 | `POST /api/sesion` | Recibe `{ "cuenta": "...", "contrasena": "..." }` y devuelve el perfil `{ id, negocioId, nombre, rol }` junto con la cookie. |
 | `GET /api/sesion` | Devuelve el perfil de la cuenta activa. |
 | `DELETE /api/sesion` | Cancela la sesión presentada y elimina su cookie. Devuelve HTTP 204. |
 | `GET /api/personal` | Lista las cuentas `staff` del negocio, con su estado. Requiere `admin`. |
 | `POST /api/personal` | Recibe `{ nombre, cuenta, contrasena }`, crea una cuenta `staff` en el negocio y devuelve HTTP 201. Requiere `admin`. |
 | `PATCH /api/personal/:id` | Recibe `{ activo: false }` para revocar o `{ activo: true }` para habilitar. Si la cuenta viene de A05 y carece de credenciales, incluir `credenciales: { cuenta, contrasena }` al habilitarla. Requiere `admin`. |
+
+Cualquier propietario o encargado puede registrar un negocio por autoservicio. El servidor genera el identificador del negocio, le asigna la primera cuenta con el rol `admin` y confirma ambos registros en una sola transacción. Los campos `nombreNegocio` y `nombre` admiten de 1 a 120 caracteres. Si la cuenta ya existe, el alta devuelve HTTP 409 (`cuenta_ocupada`) y revierte la creación del negocio. El endpoint admite cinco intentos por minuto desde una misma dirección de cliente. Después del alta se utiliza el inicio de sesión habitual.
 
 La cookie `inventario_sesion` es `HttpOnly` y `SameSite=Strict`, con una vigencia de 12 horas desde el inicio de sesión. En desarrollo local por HTTP se admite sin el atributo `Secure` si `API_HOST` es de loopback. En otros ambientes, servir el frontend y la API interna por HTTPS y enrutar `/api` desde el mismo origen. Con `NODE_ENV=production` el atributo `Secure` es obligatorio. Al revocar una cuenta se cancelan todas sus sesiones y se mantiene su autoría en los registros de inventario. Si la cuenta se rehabilita, la persona deberá volver a iniciar sesión.
 

@@ -3,6 +3,7 @@ import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyRequest } from 'fastify';
 import type { HealthResponse, ReadinessResponse } from '@inventario/contracts';
 import type { Pool } from 'pg';
+import { registrarNegocio } from './acceso/negocios.js';
 import { registrarRutasPersonal } from './acceso/rutas-personal.js';
 import { registrarRutasSesion } from './acceso/rutas-sesion.js';
 import { comprobarConexion } from './db/consultas/conexion_sql.js';
@@ -94,6 +95,13 @@ export function createApp(pool: Pool, { cookieSegura, logger = true, proxiesDeCo
     });
     await api.register(cookie);
     await api.register(rateLimit, { global: false, ...(ipParaLimite && { keyGenerator: ipParaLimite }) });
+    api.post('/negocios', {
+      bodyLimit: 8192,
+      config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
+    }, async (request, reply) => {
+      const negocio = await registrarNegocio(pool, request.body);
+      return reply.code(201).send(negocio);
+    });
     registrarRutasSesion(api, pool, cookieSegura);
     registrarRutasPersonal(api, pool);
     registrarRutasInventario(api, pool);
