@@ -912,3 +912,60 @@ test('A09: revierte la tanda si PostgreSQL rechaza su segunda línea', async () 
   assert.equal(await p.saldo(p.preparado.elementoId), '10');
   assert.deepEqual(await movimientos.registrar(p.staff, tanda), confirmada);
 });
+
+test('lista saldos exactos por variante con los permisos de la consulta singular', async () => {
+  const puesto = await negocio('Puesto de existencias');
+  const otro = await negocio('Puesto vecino de existencias');
+  await asignarCuenta(puesto.admin, 'admin.existencias');
+  await asignarCuenta(puesto.staff, 'staff.existencias');
+  const admin = await iniciarSesion('admin.existencias', '192.0.2.30');
+  const staff = await iniciarSesion('staff.existencias', '192.0.2.30');
+  const unidad = await catalogo.crearUnidad(puesto.admin, { nombre: 'Litro', simbolo: 'L', decimales: 6 });
+  const unidadAjena = await catalogo.crearUnidad(otro.admin, { nombre: 'Litro', simbolo: 'L', decimales: 6 });
+  const bebida = { categoria: 'bebida', nombre: 'Agua', unidadId: unidad.id };
+  const dulce = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Dulce' });
+  const natural = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Natural' });
+  const pendiente = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Tamarindo' });
+  const inactiva = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Limón', activo: false });
+  const ajena = await catalogo.crearElemento(otro.admin, { ...bebida, unidadId: unidadAjena.id });
+  const jornadaId = await abrirJornada(puesto.id);
+  for (const elementoId of [dulce.id, natural.id]) {
+    await inventario.registrarApertura(puesto.staff, {
+      elementoId, unidadId: unidad.id, jornadaId, cantidad: '999999999999.999999', claveReintento: randomUUID(),
+    });
+  }
+  const salida = await movimientos.registrar(puesto.staff, {
+    tipo: 'salida', motivo: 'venta', jornadaId, claveReintento: randomUUID(),
+    lineas: [{ elementoId: dulce.id, unidadId: unidad.id, cantidad: '0.000001' }],
+  });
+
+  const listar = (cookie?: string) => app.inject({
+    method: 'GET', url: '/api/inventario/existencias', headers: cookie ? { cookie } : {},
+  });
+  assert.equal((await listar()).statusCode, 401);
+  const respuesta = await listar(staff.cookie);
+  assert.equal(respuesta.statusCode, 200, respuesta.body);
+  assert.deepEqual(respuesta.json().map((fila: { elementoId: string }) => fila.elementoId),
+    [dulce.id, natural.id, pendiente.id]);
+  const [saldoDulce, saldoNatural, saldoPendiente] = respuesta.json();
+  assert.deepEqual(saldoDulce, {
+    elementoId: dulce.id,
+    existencia: {
+      elementoId: dulce.id, unidadId: unidad.id, cantidad: '999999999999.999998',
+      actualizadaEn: salida.registradaEn, version: salida.operacionId,
+    },
+  });
+  assert.equal(saldoNatural.existencia.cantidad, '999999999999.999999');
+  assert.deepEqual(saldoPendiente, { elementoId: pendiente.id, existencia: null });
+
+  const singular = await app.inject({
+    method: 'GET', url: '/api/inventario/elementos/' + dulce.id + '/existencia', headers: { cookie: staff.cookie },
+  });
+  assert.equal(singular.statusCode, 200, singular.body);
+  assert.deepEqual(singular.json(), { existencia: saldoDulce.existencia });
+  const respuestaAdmin = await listar(admin.cookie);
+  assert.equal(respuestaAdmin.statusCode, 200, respuestaAdmin.body);
+  const idsAdmin = respuestaAdmin.json().map((fila: { elementoId: string }) => fila.elementoId);
+  assert.deepEqual(idsAdmin, [dulce.id, inactiva.id, natural.id, pendiente.id]);
+  assert(!idsAdmin.includes(ajena.id));
+});

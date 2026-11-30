@@ -95,6 +95,11 @@ export interface Existencia {
   version: string;
 }
 
+export interface ExistenciaPorElemento {
+  elementoId: string;
+  existencia: Existencia | null;
+}
+
 export type TipoMovimiento = 'compra' | 'tanda' | 'salida' | 'consumo' | 'merma' | 'ajuste';
 export const CAUSAS_MERMA = ['deterioro', 'caducidad', 'dano_traslado', 'error_preparacion', 'otra'] as const;
 export type CausaMerma = typeof CAUSAS_MERMA[number];

@@ -1,10 +1,11 @@
 import type {
-  AperturaConfirmada, Existencia as ExistenciaRespuesta, JornadaAbierta, RegistroApertura,
+  AperturaConfirmada, Existencia as ExistenciaRespuesta, ExistenciaPorElemento, JornadaAbierta, RegistroApertura,
 } from '@inventario/contracts';
 import type { Pool } from 'pg';
 import {
   buscarAperturaPorClave, buscarExistencia, insertarApertura, insertarExistencia, leerJornadaBloqueada,
-  listarJornadasAbiertas, registrarOperacion, type BuscarAperturaPorClaveRow,
+  listarExistencias, listarJornadasAbiertas, registrarOperacion, type BuscarAperturaPorClaveRow,
+  type BuscarExistenciaRow,
 } from '../db/consultas/apertura_sql.js';
 import { bloquearElemento, leerUnidadBloqueada } from '../db/consultas/catalogo_sql.js';
 import { enTransaccion } from '../db/transaccion.js';
@@ -24,6 +25,12 @@ interface Apertura extends Omit<AperturaConfirmada, 'registradaEn'> {
 
 interface Existencia extends Omit<ExistenciaRespuesta, 'actualizadaEn'> {
   actualizadaEn: Date;
+}
+
+function existenciaConfirmada(fila: BuscarExistenciaRow): Existencia | null {
+  const { cantidad, actualizadaEn, version } = fila;
+  return cantidad === null || actualizadaEn === null || version === null ? null :
+    { ...fila, cantidad, actualizadaEn, version };
 }
 
 function comprobarReintento(apertura: BuscarAperturaPorClaveRow | null, autorId: string, datos: DatosApertura): Apertura {
@@ -114,6 +121,20 @@ export function crearServicioApertura(pool: Pool) {
       });
     },
 
+    listarExistencias(identidad: IdentidadInventario): Promise<ExistenciaPorElemento[]> {
+      return enTransaccion(pool, async (cliente) => {
+        const { negocioId, rol } = await autorizar(cliente, identidad);
+        const filas = await listarExistencias(cliente, { negocioId, incluirInactivos: rol === 'admin' });
+        return filas.map((fila) => {
+          const saldo = existenciaConfirmada(fila);
+          return {
+            elementoId: fila.elementoId,
+            existencia: saldo && { ...saldo, actualizadaEn: saldo.actualizadaEn.toISOString() },
+          };
+        });
+      });
+    },
+
     consultarExistencia(identidad: IdentidadInventario, elementoId: string): Promise<Existencia | null> {
       return enTransaccion(pool, async (cliente) => {
         const usuario = await autorizar(cliente, identidad);
@@ -122,9 +143,7 @@ export function crearServicioApertura(pool: Pool) {
           incluirInactivos: usuario.rol === 'admin',
         });
         if (!existencia) throw new ErrorInventario('no_encontrado', 'El elemento no existe en el negocio.');
-        const { cantidad, actualizadaEn, version } = existencia;
-        return cantidad === null || actualizadaEn === null || version === null ? null :
-          { ...existencia, cantidad, actualizadaEn, version };
+        return existenciaConfirmada(existencia);
       });
     },
   };
