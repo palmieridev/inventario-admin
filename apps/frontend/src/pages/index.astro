@@ -1,32 +1,26 @@
 ---
-import BaseLayout from '../layouts/BaseLayout.astro';
+import AccesoLayout from '../layouts/AccesoLayout.astro';
 ---
 
-<BaseLayout title="Acceso al negocio · Inventario Admin">
-  <main class="acceso contenedor">
-    <div class="acceso-encabezado">
-      <p class="marca">Inventario Admin</p>
-      <h1>Acceso al negocio</h1>
+<AccesoLayout titulo="Acceso al negocio">
+  <form id="inicio-sesion" class="panel formulario" method="post">
+    <p id="aviso-sesion" class="aviso" role="status" hidden></p>
+    <div class="campo">
+      <label for="cuenta">Cuenta</label>
+      <input id="cuenta" name="cuenta" autocomplete="username" autocapitalize="none" spellcheck="false"
+        required minlength="3" maxlength="64" aria-describedby="error-acceso" />
     </div>
-
-    <form id="inicio-sesion" class="panel formulario" method="post">
-      <p id="aviso-sesion" class="aviso" role="status" hidden></p>
-      <div class="campo">
-        <label for="cuenta">Cuenta</label>
-        <input id="cuenta" name="cuenta" autocomplete="username" autocapitalize="none" spellcheck="false"
-          required minlength="3" maxlength="64" aria-describedby="error-acceso" />
-      </div>
-      <div class="campo">
-        <label for="contrasena">Contraseña</label>
-        <input id="contrasena" name="contrasena" type="password" autocomplete="current-password"
-          required maxlength="256" aria-describedby="error-acceso" />
-        <p id="error-acceso" class="error" role="alert" hidden></p>
-      </div>
-      <button type="submit" disabled>Iniciar sesión</button>
-    </form>
-    <noscript>Activa JavaScript para iniciar sesión.</noscript>
-  </main>
-</BaseLayout>
+    <div class="campo">
+      <label for="contrasena">Contraseña</label>
+      <input id="contrasena" name="contrasena" type="password" autocomplete="current-password"
+        required maxlength="256" aria-describedby="error-acceso" />
+      <p id="error-acceso" class="error" role="alert" hidden></p>
+    </div>
+    <button type="submit" disabled>Iniciar sesión</button>
+  </form>
+  <a class="boton secundario" href="/registro/">Registrar un negocio</a>
+  <noscript>Activa JavaScript para iniciar sesión.</noscript>
+</AccesoLayout>
 
 <script>
   import type { CuentaSesion, InicioSesion } from '@inventario/contracts';
@@ -76,25 +70,3 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     .then(() => location.replace('/inventario/'))
     .catch(() => { boton.disabled = false; });
 </script>
-
-<style>
-  .acceso {
-    width: min(100%, 28rem);
-    margin-block: clamp(2rem, 9vh, 6rem);
-  }
-
-  .acceso-encabezado {
-    padding: 1.5rem;
-    margin-bottom: 1rem;
-    border-radius: 1rem;
-    background: var(--verde);
-    color: white;
-  }
-
-  .acceso-encabezado .marca {
-    color: #d8e7dd;
-    margin-bottom: 0.75rem;
-  }
-
-  .acceso-encabezado h1 { color: inherit; }
-</style>

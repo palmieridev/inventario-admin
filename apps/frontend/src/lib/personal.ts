@@ -1,6 +1,6 @@
 import type { AltaPersonal, CambioAccesoPersonal, CuentaPersonal } from '@inventario/contracts';
 import { ErrorApi, solicitar } from './api';
-import { errorCampo, limpiarFormulario, textoValido } from './formularios';
+import { contrasenaNuevaValida, cuentaValida, errorCampo, limpiarFormulario, textoValido } from './formularios';
 import { mensajeError, mostrarAviso, revisarSesion } from './sesion';
 
 export async function iniciarPersonal(): Promise<void> {
@@ -104,12 +104,11 @@ export async function iniciarPersonal(): Promise<void> {
       errorCampo(nombre, 'Escribe un nombre de hasta 120 caracteres.');
       return;
     }
-    if (!/^[a-z0-9][a-z0-9._-]{2,63}$/i.test(datos.cuenta)) {
+    if (!cuentaValida(datos.cuenta)) {
       errorCampo(cuenta, 'Usa de 3 a 64 caracteres: letras sin acentos, números, punto, guion o guion bajo.');
       return;
     }
-    if (!datos.contrasena.trim() || [...datos.contrasena].length < 12 ||
-      new TextEncoder().encode(datos.contrasena).length > 256) {
+    if (!contrasenaNuevaValida(datos.contrasena)) {
       errorCampo(contrasena, 'Usa al menos 12 caracteres y una contraseña de hasta 256 bytes.');
       return;
     }

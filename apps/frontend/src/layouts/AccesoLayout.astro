@@ -1,0 +1,40 @@
+---
+import BaseLayout from './BaseLayout.astro';
+
+interface Props {
+  titulo: string;
+}
+
+const { titulo } = Astro.props;
+---
+
+<BaseLayout title={titulo + ' · Inventario Admin'}>
+  <main class="acceso contenedor flujo">
+    <header class="acceso-encabezado">
+      <p class="marca">Inventario Admin</p>
+      <h1>{titulo}</h1>
+    </header>
+    <slot />
+  </main>
+</BaseLayout>
+
+<style>
+  .acceso {
+    width: min(100%, 28rem);
+    margin-block: clamp(1rem, 5vh, 4rem);
+  }
+
+  .acceso-encabezado {
+    padding: 1.5rem;
+    border-radius: 1rem;
+    background: var(--verde);
+    color: white;
+  }
+
+  .acceso-encabezado .marca {
+    color: #d8e7dd;
+    margin-bottom: 0.75rem;
+  }
+
+  .acceso-encabezado h1 { color: inherit; }
+</style>
