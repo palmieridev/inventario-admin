@@ -1,5 +1,5 @@
 import {
-  type CausaMerma, type CuentaSesion, type Elemento, type Existencia, type JornadaAbierta,
+  type CausaMerma, type CuentaSesion, type Elemento, type Existencia,
   type LineaMovimiento,
   type MovimientoConfirmado, type RegistroMovimiento, type TipoMovimiento, type Unidad,
 } from '@inventario/contracts';
@@ -7,19 +7,40 @@ import { ErrorApi, solicitar } from './api';
 import { fechaJornada, validarCantidad } from './cantidades';
 import { cargarCatalogo, nombreElemento } from './catalogo';
 import { causas } from './causas-merma';
-import { errorCampo, limpiarFormulario, textoValido } from './formularios';
+import { consultarExistencias, consultarJornadasAbiertas } from './consultas';
+import { advertirCapturaSinGuardar, errorCampo, limpiarFormulario, textoValido } from './formularios';
+import { rutaConteo, rutaHistorialElemento, rutaMovimiento } from './rutas-inventario';
 import { mensajeError, mostrarAviso, revisarSesion } from './sesion';
 
-const rutaPagina = '/inventario/movimientos/';
 const rutaApi = '/inventario/movimientos';
-const opciones = {
-  compra: { titulo: 'Registrar entrada', cantidad: 'Cantidad que entra', confirmar: 'Confirmar entrada' },
-  tanda: { titulo: 'Registrar tanda', cantidad: 'Cantidad obtenida', confirmar: 'Confirmar tanda completa' },
-  salida: { titulo: 'Registrar salida', cantidad: 'Cantidad que sale', confirmar: 'Confirmar salida' },
-  consumo: { titulo: 'Registrar consumo', cantidad: 'Cantidad consumida', confirmar: 'Confirmar consumo' },
-  merma: { titulo: 'Registrar merma', cantidad: 'Cantidad que se retira', confirmar: 'Confirmar merma' },
-  ajuste: { titulo: 'Corregir existencia', cantidad: 'Conteo físico', confirmar: 'Confirmar corrección' },
-} satisfies Record<TipoMovimiento, { titulo: string; cantidad: string; confirmar: string }>;
+export const opciones = {
+  salida: {
+    titulo: 'Registrar salida', descripcion: 'Venta, muestra o regalo', icono: 'salida',
+    cantidad: 'Cantidad que sale', confirmar: 'Confirmar salida',
+  },
+  compra: {
+    titulo: 'Registrar entrada', descripcion: 'Compra o reposición', icono: 'entrada',
+    cantidad: 'Cantidad que entra', confirmar: 'Confirmar entrada',
+  },
+  tanda: {
+    titulo: 'Registrar tanda', descripcion: 'Productos preparados e insumos utilizados', icono: 'tanda',
+    cantidad: 'Cantidad obtenida', confirmar: 'Confirmar tanda completa',
+  },
+  consumo: {
+    titulo: 'Registrar consumo', descripcion: 'Uso en el puesto o por el personal', icono: 'consumo',
+    cantidad: 'Cantidad consumida', confirmar: 'Confirmar consumo',
+  },
+  merma: {
+    titulo: 'Registrar merma', descripcion: 'Retiro por pérdida o daño', icono: 'merma',
+    cantidad: 'Cantidad que se retira', confirmar: 'Confirmar merma',
+  },
+  ajuste: {
+    titulo: 'Corregir existencia', descripcion: 'Ajuste tras contar físicamente', icono: 'ajustes',
+    cantidad: 'Conteo físico', confirmar: 'Confirmar corrección',
+  },
+} as const satisfies Record<TipoMovimiento, {
+  titulo: string; descripcion: string; icono: string; cantidad: string; confirmar: string;
+}>;
 
 const motivosSalida = ['Venta', 'Muestra', 'Regalo', 'Otra salida'];
 const motivosConsumo = ['Consumo del personal', 'Uso en el puesto', 'Otro consumo'];
@@ -36,8 +57,8 @@ interface Intento {
   detalles: Detalles;
 }
 
-function rutaCaptura(tipo: Captura, elemento?: string | null): string {
-  return rutaPagina + '?' + new URLSearchParams({ tipo, ...(elemento && { elemento }) });
+export function claveMovimiento(sesion: CuentaSesion): string {
+  return ['movimiento', sesion.negocioId, sesion.id].join(':');
 }
 
 function esCaptura(tipo: string | null): tipo is Captura {
@@ -48,7 +69,7 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
   const parametros = new URLSearchParams(location.search);
   const seleccion = parametros.get('tipo');
   const preseleccion = parametros.get('elemento');
-  const claveLocal = ['movimiento', sesion.negocioId, sesion.id].join(':');
+  const claveLocal = claveMovimiento(sesion);
   const guardado = await leerPendiente();
   let pendiente = guardado;
   let guardando = false;
@@ -90,35 +111,22 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
   const error = document.querySelector<HTMLElement>('#error-movimiento')!;
   const formulario = document.querySelector<HTMLFormElement>('#formulario-movimiento')!;
   const boton = formulario.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  const etiquetaBoton = boton.querySelector('span')!;
   const panelPendiente = document.querySelector<HTMLElement>('#movimiento-pendiente')!;
   const reintentar = document.querySelector<HTMLButtonElement>('#reintentar-movimiento')!;
   const reenviar = document.querySelector<HTMLButtonElement>('#reenviar-movimiento')!;
   const nuevo = document.querySelector<HTMLAnchorElement>('#nuevo-movimiento')!;
+  const historial = document.querySelector<HTMLAnchorElement>('#historial-movimiento')!;
   const volver = document.querySelector<HTMLAnchorElement>('#volver-a-capturar')!;
+  const cambiarTipo = document.querySelector<HTMLAnchorElement>('#cambiar-tipo-movimiento')!;
 
   const administra = sesion.rol === 'admin';
-  if (tipo === 'ajuste' && !administra) {
-    mostrarAviso(aviso, 'Solo el propietario o encargado puede confirmar correcciones.');
+  const opcion = esCaptura(tipo) && (tipo !== 'ajuste' || administra) ? opciones[tipo] : undefined;
+  if (opcion) {
+    titulo.textContent = opcion.titulo;
+    etiquetaBoton.textContent = opcion.confirmar;
   }
-
-  if (!esCaptura(tipo) || (tipo === 'ajuste' && !administra)) {
-    const menu = document.querySelector<HTMLElement>('#tipos-movimiento')!;
-    for (const valor of Object.keys(opciones).filter(esCaptura)) {
-      if (valor === 'ajuste' && !administra) continue;
-      const enlace = document.createElement('a');
-      enlace.className = 'boton secundario';
-      enlace.href = rutaCaptura(valor, preseleccion);
-      enlace.textContent = opciones[valor].titulo;
-      menu.append(enlace);
-    }
-    menu.hidden = false;
-    return;
-  }
-
-  const opcion = opciones[tipo];
-  titulo.textContent = opcion.titulo;
-  boton.textContent = opcion.confirmar;
-  volver.href = rutaCaptura(tipo, preseleccion);
+  if (esCaptura(tipo)) volver.href = rutaMovimiento(tipo, preseleccion);
   let enviando = false;
 
   function mostrarPendiente(intento: Intento, sinConfirmacion = false): void {
@@ -137,6 +145,7 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
     enviando = true;
     formulario.hidden = true;
     panelPendiente.hidden = true;
+    cambiarTipo.hidden = true;
     mostrarAviso(error, '');
     mostrarAviso(aviso, 'Esperando confirmación del servidor…');
 
@@ -147,6 +156,9 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
       pendiente = undefined;
       mostrarAviso(aviso, '');
       mostrarConfirmacion(resultado, intento.detalles);
+      historial.href = resultado.lineas.length === 1
+        ? rutaHistorialElemento(resultado.lineas[0]!.elementoId) : '/inventario/historial/';
+      historial.hidden = false;
       nuevo.hidden = false;
     } catch (fallo) {
       if (revisarSesion(fallo)) return;
@@ -161,9 +173,11 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
       if (rechazo && await eliminarIntento(intento).then(() => true, () => false)) {
         pendiente = undefined;
         mostrarAviso(aviso, '');
-        const recargar = Boolean(guardado) || ['jornada_cerrada', 'jornada_no_iniciada', 'saldo_cambiado'].includes(fallo.codigo);
+        const recargar = Boolean(guardado) || ['jornada_cerrada', 'jornada_no_iniciada', 'saldo_cambiado',
+          'elemento_inactivo', 'conteo_requerido'].includes(fallo.codigo);
         volver.hidden = !recargar;
         formulario.hidden = recargar;
+        cambiarTipo.hidden = recargar;
       } else {
         mostrarPendiente(intento);
       }
@@ -180,20 +194,69 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
     return;
   }
 
-  const [{ elementos, unidades }, jornadas] = await Promise.all([
+  const [{ elementos, unidades }, jornadas, existencias] = await Promise.all([
     cargarCatalogo(),
-    solicitar<JornadaAbierta[]>('/inventario/jornadas'),
+    consultarJornadasAbiertas(),
+    consultarExistencias(),
   ]);
   if (jornadas.length === 0) {
-    mostrarAviso(aviso, 'Se necesita una jornada abierta para registrar un movimiento.');
+    document.querySelector<HTMLElement>('#sin-jornada')!.hidden = false;
     return;
   }
 
   const activos = elementos.filter((elemento) => elemento.activo && unidades.has(elemento.unidadId));
-  const productos = tipo === 'tanda' ? activos.filter((elemento) => elemento.categoria === 'preparado') : activos;
-  if (!productos.length) {
-    mostrarAviso(aviso, 'No hay elementos activos para registrar este movimiento.');
+  const saldos = new Map(existencias.map(({ elementoId, existencia }) => [elementoId, existencia]));
+  const contados = activos.filter(({ id, unidadId }) => saldos.get(id)?.unidadId === unidadId);
+  const seleccionado = activos.find(({ id }) => id === preseleccion);
+  const verInventario = document.querySelector<HTMLAnchorElement>('#ver-inventario-movimiento')!;
+  cambiarTipo.href = rutaMovimiento(undefined, preseleccion);
+  if (preseleccion && !contados.some(({ id }) => id === preseleccion)) {
+    if (seleccionado && saldos.get(preseleccion) === null) {
+      mostrarAviso(aviso, nombreElemento(seleccionado) + ' está sin conteo inicial. Registra el total que tienes para poder capturar movimientos.');
+      const enlace = document.querySelector<HTMLAnchorElement>('#ir-a-conteo')!;
+      enlace.href = rutaConteo(preseleccion);
+      enlace.hidden = false;
+    } else {
+      const inactivo = elementos.find(({ id, activo }) => id === preseleccion && !activo);
+      mostrarAviso(aviso, inactivo ? nombreElemento(inactivo) + ' está inactivo. Elige un artículo activo del inventario.'
+        : 'El artículo seleccionado no está listo para registrar movimientos. Consulta su estado en el inventario.');
+      verInventario.hidden = false;
+    }
     return;
+  }
+  if (!contados.length) {
+    mostrarAviso(aviso, activos.length ? 'Aún no hay artículos con conteo inicial. Ve al inventario para registrar el primero.'
+      : 'Se necesita un artículo activo para registrar un movimiento. Revisa el catálogo del inventario.');
+    verInventario.hidden = false;
+    return;
+  }
+
+  if (!opcion || !esCaptura(tipo)) {
+    if (tipo) {
+      mostrarAviso(aviso, tipo === 'ajuste' ? 'Solo el propietario o encargado puede confirmar correcciones. Elige otro movimiento.'
+        : 'El tipo de movimiento de este enlace no está disponible. Elige una opción.');
+    } else if (seleccionado) {
+      mostrarAviso(aviso, 'Artículo seleccionado: ' + nombreElemento(seleccionado) + '.');
+    }
+    const menu = document.querySelector<HTMLElement>('#tipos-movimiento')!;
+    for (const enlace of menu.querySelectorAll<HTMLAnchorElement>('a[data-tipo]')) {
+      const valor = enlace.dataset.tipo as Captura;
+      enlace.hidden = valor === 'ajuste' && !administra;
+      enlace.href = rutaMovimiento(valor, preseleccion);
+    }
+    menu.hidden = false;
+    return;
+  }
+
+  const productos = tipo === 'tanda' ? contados.filter((elemento) => elemento.categoria === 'preparado') : contados;
+  if (!productos.length) {
+    mostrarAviso(aviso, 'Para registrar una tanda, cuenta primero un producto preparado desde el inventario.');
+    verInventario.hidden = false;
+    cambiarTipo.hidden = false;
+    return;
+  }
+  if (seleccionado && !productos.includes(seleccionado)) {
+    mostrarAviso(aviso, 'Selecciona el producto preparado que obtuviste en la tanda.');
   }
 
   const turno = formulario.querySelector<HTMLSelectElement>('#jornada-movimiento')!;
@@ -225,7 +288,7 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
     formulario.querySelector<HTMLElement>('#leyenda-productos')!.textContent = 'Productos obtenidos';
     grupoInsumos.hidden = false;
     habilitarLineas(grupoProductos, productos, 'Producto obtenido', opcion.cantidad, true);
-    habilitarLineas(grupoInsumos, activos.filter((elemento) => elemento.categoria === 'insumo'),
+    habilitarLineas(grupoInsumos, contados.filter((elemento) => elemento.categoria === 'insumo'),
       'Insumo utilizado', 'Cantidad utilizada', false);
   }
 
@@ -242,7 +305,12 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
 
   agregarLinea(grupoProductos, productos, tipo === 'tanda' ? 'Producto obtenido' : 'Elemento',
     opcion.cantidad, false, preseleccion);
+  if (tipo === 'salida') {
+    mostrarAviso(aviso, 'Puedes agrupar varias ventas. Ingresa la cantidad total que salió y selecciona Venta como motivo.');
+  }
+  cambiarTipo.hidden = false;
   formulario.hidden = false;
+  advertirCapturaSinGuardar(formulario, () => Boolean(pendiente));
 
   function habilitarLineas(
     grupo: HTMLFieldSetElement, disponibles: Elemento[], etiqueta: string, cantidad: string, primeraObligatoria: boolean,
@@ -257,8 +325,9 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
       actualizar();
     });
     contenedor.addEventListener('click', (evento) => {
-      if (!(evento.target instanceof HTMLButtonElement) || !evento.target.matches('.quitar')) return;
-      const linea = evento.target.closest('.linea')!;
+      const boton = evento.target instanceof Element ? evento.target.closest<HTMLButtonElement>('.quitar') : null;
+      if (!boton) return;
+      const linea = boton.closest('.linea')!;
       const siguiente = linea.nextElementSibling ?? linea.previousElementSibling;
       linea.remove();
       actualizar();
@@ -349,7 +418,7 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
     limpiarFormulario(formulario);
     mostrarAviso(error, '');
     const detalles: Detalles = {};
-    const lineas = leerLineas(grupoProductos, activos, unidades, detalles, correccion);
+    const lineas = leerLineas(grupoProductos, contados, unidades, detalles, correccion);
     if (!lineas) return;
 
     const nota = observacion.value.trim();
@@ -364,7 +433,7 @@ export async function iniciarMovimientos(sesion: CuentaSesion): Promise<void> {
         solicitud = { ...base, tipo, lineas };
         break;
       case 'tanda': {
-        const insumos = leerLineas(grupoInsumos, activos, unidades, detalles);
+        const insumos = leerLineas(grupoInsumos, contados, unidades, detalles);
         if (!insumos) return;
         solicitud = { ...base, tipo, productos: lineas, insumos };
         break;

@@ -1,59 +1,86 @@
 ---
+import Icono from '../../components/Icono.astro';
+import SinJornada from '../../components/SinJornada.astro';
 import InventarioLayout from '../../layouts/InventarioLayout.astro';
 import { categorias } from '../../lib/catalogo';
 ---
 
 <InventarioLayout title="Inventario">
-  <section class="flujo" aria-labelledby="titulo-inventario">
-    <div class="barra-acciones">
+  <section class="flujo inventario" aria-labelledby="titulo-inventario">
+    <div class="encabezado-inventario">
       <h1 id="titulo-inventario">Inventario</h1>
-      <a class="boton" href="/inventario/movimientos/">Registrar movimiento</a>
-      <a class="boton secundario" href="/inventario/historial/">Ver historial</a>
-      <nav id="gestionar-catalogo" class="acciones" aria-label="Administrar negocio" hidden>
-        <a class="boton secundario" href="/inventario/unidades/">Unidades</a>
-        <a class="boton secundario" href="/inventario/personal/">Personal autorizado</a>
-        <a class="boton" href="/inventario/catalogo/">Nuevo elemento</a>
-      </nav>
+      <p id="estado-jornada" class="texto-secundario" role="status">Consultando jornada…</p>
     </div>
+    <nav class="acciones operacion" aria-label="Operación del inventario">
+      <a id="acceso-movimientos" class="boton secundario" href="/inventario/movimientos/">
+        <Icono nombre="movimientos" /> <span>Registrar movimiento</span>
+      </a>
+      <a class="boton discreto" href="/inventario/historial/"><Icono nombre="historial" /> Historial</a>
+    </nav>
+    <SinJornada />
+    <details id="gestionar-catalogo" class="administracion" hidden>
+      <summary><Icono nombre="ajustes" /> Administrar negocio</summary>
+      <nav class="acciones" aria-label="Administrar negocio">
+        <a class="boton secundario" href="/inventario/catalogo/"><Icono nombre="agregar" /> Nuevo elemento</a>
+        <a class="boton secundario" href="/inventario/unidades/"><Icono nombre="unidades" /> Unidades</a>
+        <a class="boton secundario" href="/inventario/personal/"><Icono nombre="personal" /> Personal autorizado</a>
+      </nav>
+    </details>
+    <p id="ayuda-inventario">Registra el <strong>conteo inicial</strong> antes de capturar movimientos.</p>
     <div class="filtros">
       <div class="campo">
-        <label for="buscar">Buscar por nombre o variante</label>
-        <input id="buscar" type="search" placeholder="Ej. tamal verde" />
+        <label for="buscar">Buscar artículo</label>
+        <div class="busqueda">
+          <Icono nombre="buscar" />
+          <input id="buscar" name="buscar" type="search" autocomplete="off" placeholder="Ej. tamal verde…" />
+        </div>
       </div>
       <div class="campo">
         <label for="categoria-filtro">Categoría</label>
-        <select id="categoria-filtro">
+        <select id="categoria-filtro" name="categoria">
           <option value="">Todas</option>
           {Object.entries(categorias).map(([valor, etiqueta]) => <option value={valor}>{etiqueta}</option>)}
         </select>
       </div>
     </div>
-    <div class="acciones">
-      <p id="estado-existencias" class="texto-secundario" role="status" hidden></p>
-      <button id="reintentar-existencias" type="button" class="secundario" hidden>Reintentar existencias</button>
+    <div id="consulta-inventario" class="acciones">
+      <p id="estado-existencias" class="texto-secundario" role="status">Consultando existencias…</p>
+      <button id="reintentar-existencias" type="button" class="secundario" hidden>
+        <Icono nombre="reintentar" /> Reintentar consulta
+      </button>
     </div>
     <div id="consulta-disponibilidad" class="acciones" hidden>
       <p id="estado-disponibilidad" class="texto-secundario" role="status"></p>
-      <button id="reintentar-disponibilidad" type="button" class="secundario" hidden>Reintentar disponibilidad</button>
+      <button id="reintentar-disponibilidad" type="button" class="secundario" hidden>
+        <Icono nombre="reintentar" /> Reintentar disponibilidad
+      </button>
     </div>
     <a id="disponibilidad-pendiente" class="boton secundario" href="/inventario/disponibilidad/" hidden>
-      Revisar cambio de disponibilidad pendiente
+      <Icono nombre="disponibilidad" /> Revisar cambio de disponibilidad pendiente
     </a>
     <p id="resumen-catalogo" class="texto-secundario" role="status"></p>
     <ul id="lista-elementos" class="lista"></ul>
     <template id="fila-elemento">
-      <li class="fila">
-        <a class="detalle-elemento">
-          <strong></strong>
-          <span class="texto-secundario"></span>
-          <span class="saldo"></span>
-          <time class="texto-secundario" hidden></time>
-        </a>
-        <a class="boton secundario editar-elemento" hidden>Editar</a>
-        <div class="acciones-disponibilidad" hidden>
-          <p class="disponibilidad"></p>
-          <a class="boton secundario cambiar-disponibilidad">Cambiar disponibilidad</a>
+      <li class="fila tarjeta-elemento">
+        <div class="encabezado-elemento">
+          <h2></h2>
+          <p class="categoria texto-secundario"></p>
+          <p class="saldo"></p>
         </div>
+        <div class="acciones acciones-elemento">
+          <a class="boton principal contar" hidden><Icono nombre="conteo" /> <span>Conteo inicial</span></a>
+          <a class="boton principal registrar-salida" hidden><Icono nombre="salida" /> Registrar salida</a>
+          <a class="boton principal registrar-entrada" hidden><Icono nombre="entrada" /> Registrar entrada</a>
+          <a class="boton discreto detalle" hidden><Icono nombre="caja" /> Ver detalle</a>
+        </div>
+        <details class="opciones-elemento" hidden>
+          <summary>Opciones del artículo</summary>
+          <p class="disponibilidad texto-secundario" hidden></p>
+          <div class="acciones">
+            <a class="boton discreto cambiar-disponibilidad" hidden><Icono nombre="disponibilidad" /> Cambiar disponibilidad</a>
+            <a class="boton discreto editar-elemento" hidden><Icono nombre="editar" /> Editar</a>
+          </div>
+        </details>
       </li>
     </template>
   </section>
@@ -61,12 +88,14 @@ import { categorias } from '../../lib/catalogo';
 
 <script>
   import type { Existencia } from '@inventario/contracts';
-  import { fechaJornada } from '../../lib/cantidades';
   import { cargarCatalogo, categorias, nombreElemento } from '../../lib/catalogo';
-  import { consultarExistencias } from '../../lib/consultas';
+  import { claveConteo } from '../../lib/conteo';
+  import { consultarExistencias, consultarJornadasAbiertas } from '../../lib/consultas';
   import {
     claveDisponibilidad, consultarDisponibilidad, estadosDisponibilidad, type DisponibilidadConfirmada,
   } from '../../lib/disponibilidad';
+  import { claveMovimiento } from '../../lib/movimientos';
+  import { rutaConteo, rutaMovimiento } from '../../lib/rutas-inventario';
   import { conSesion, mensajeError, mostrarAviso, revisarSesion } from '../../lib/sesion';
 
   function normalizar(texto: string): string {
@@ -75,25 +104,47 @@ import { categorias } from '../../lib/catalogo';
 
   void conSesion(async (sesion) => {
     const administra = sesion.rol === 'admin';
-    document.querySelector<HTMLElement>('#gestionar-catalogo')!.hidden = !administra;
     const { elementos, unidades } = await cargarCatalogo();
+    const administracion = document.querySelector<HTMLElement>('#gestionar-catalogo')!;
+    administracion.hidden = !administra;
+    if (administra && !elementos.length) administracion.setAttribute('open', '');
     const buscar = document.querySelector<HTMLInputElement>('#buscar')!;
     const categoria = document.querySelector<HTMLSelectElement>('#categoria-filtro')!;
     const lista = document.querySelector<HTMLUListElement>('#lista-elementos')!;
     const fila = document.querySelector<HTMLTemplateElement>('#fila-elemento')!;
     const resumen = document.querySelector<HTMLElement>('#resumen-catalogo')!;
     const estado = document.querySelector<HTMLElement>('#estado-existencias')!;
+    const estadoJornada = document.querySelector<HTMLElement>('#estado-jornada')!;
+    const consultaInventario = document.querySelector<HTMLElement>('#consulta-inventario')!;
+    const sinJornada = document.querySelector<HTMLElement>('#sin-jornada')!;
     const reintentar = document.querySelector<HTMLButtonElement>('#reintentar-existencias')!;
     const consultaDisponibilidad = document.querySelector<HTMLElement>('#consulta-disponibilidad')!;
     const estadoDisponibilidad = document.querySelector<HTMLElement>('#estado-disponibilidad')!;
     const reintentarDisponibilidad = document.querySelector<HTMLButtonElement>('#reintentar-disponibilidad')!;
     const pendiente = document.querySelector<HTMLAnchorElement>('#disponibilidad-pendiente')!;
+    const accesoMovimientos = document.querySelector<HTMLAnchorElement>('#acceso-movimientos')!;
     const claveLocal = claveDisponibilidad(sesion);
+    const claveMovimientos = claveMovimiento(sesion);
     let saldos: Map<string, Existencia | null> | undefined;
+    let jornadaAbierta = false;
     let disponibilidades: Map<string, DisponibilidadConfirmada> | undefined;
+
+    const filtros = new URLSearchParams(location.search);
+    buscar.value = filtros.get(buscar.name) ?? '';
+    categoria.value = filtros.get(categoria.name) ?? '';
+    if (categoria.selectedIndex < 0) categoria.value = '';
 
     function revisarPendiente() {
       pendiente.hidden = localStorage.getItem(claveLocal) === null;
+      accesoMovimientos.querySelector('span')!.textContent =
+        localStorage.getItem(claveMovimientos) !== null || sessionStorage.getItem(claveMovimientos) !== null
+          ? 'Revisar movimiento pendiente' : 'Registrar movimiento';
+    }
+
+    function mostrarDisponibilidad(etiqueta: HTMLElement, id: string) {
+      const actual = disponibilidades?.get(id);
+      mostrarAviso(etiqueta, actual ? 'Disponibilidad: ' + estadosDisponibilidad[actual.estado]
+        : disponibilidades ? 'Disponibilidad sin confirmar' : '');
     }
 
     async function cargarDisponibilidades() {
@@ -103,7 +154,9 @@ import { categorias } from '../../lib/catalogo';
       try {
         const filas = await consultarDisponibilidad();
         disponibilidades = new Map(filas.map((fila) => [fila.elementoId, fila]));
-        filtrar();
+        for (const etiqueta of lista.querySelectorAll<HTMLElement>('.disponibilidad[data-elemento]')) {
+          mostrarDisponibilidad(etiqueta, etiqueta.dataset.elemento!);
+        }
         consultaDisponibilidad.hidden = true;
       } catch (error) {
         if (revisarSesion(error)) return;
@@ -112,19 +165,33 @@ import { categorias } from '../../lib/catalogo';
       }
     }
 
-    async function cargarExistencias() {
+    async function cargarEstado() {
+      consultaInventario.hidden = false;
       reintentar.hidden = true;
-      mostrarAviso(estado, 'Consultando existencias…');
-      try {
-        const filas = await consultarExistencias();
-        saldos = new Map(filas.map(({ elementoId, existencia }) => [elementoId, existencia]));
-        filtrar();
-        mostrarAviso(estado, '');
-      } catch (error) {
-        if (revisarSesion(error)) return;
-        mostrarAviso(estado, 'No se pudieron consultar las existencias. ' + mensajeError(error));
-        reintentar.hidden = false;
+      mostrarAviso(estado, 'Consultando existencias y jornadas…');
+      const [existencias, jornadas] = await Promise.allSettled([consultarExistencias(), consultarJornadasAbiertas()]);
+      if ((existencias.status === 'rejected' && revisarSesion(existencias.reason)) ||
+          (jornadas.status === 'rejected' && revisarSesion(jornadas.reason))) return;
+
+      saldos = existencias.status === 'fulfilled'
+        ? new Map(existencias.value.map(({ elementoId, existencia }) => [elementoId, existencia])) : undefined;
+      jornadaAbierta = jornadas.status === 'fulfilled' && jornadas.value.length > 0;
+      sinJornada.hidden = jornadas.status !== 'fulfilled' || jornadaAbierta;
+      if (jornadaAbierta && jornadas.status === 'fulfilled') {
+        mostrarAviso(estadoJornada, jornadas.value.length === 1
+          ? 'Jornada abierta'
+          : jornadas.value.length + ' jornadas abiertas');
+      } else {
+        mostrarAviso(estadoJornada, jornadas.status === 'rejected' ? 'No se pudo consultar la jornada.' : '');
       }
+      const problemas = [
+        existencias.status === 'rejected' && 'No se pudieron consultar las existencias.',
+        jornadas.status === 'rejected' && 'Vuelve a consultar las jornadas para saber si puedes registrar.',
+      ].filter(Boolean).join(' ');
+      mostrarAviso(estado, problemas);
+      reintentar.hidden = !problemas;
+      consultaInventario.hidden = !problemas;
+      filtrar();
     }
 
     function filtrar() {
@@ -137,41 +204,63 @@ import { categorias } from '../../lib/catalogo';
 
       lista.replaceChildren(...visibles.map((elemento) => {
         const renglon = fila.content.cloneNode(true) as DocumentFragment;
-        const enlace = renglon.querySelector<HTMLAnchorElement>('.detalle-elemento')!;
-        if (administra) {
-          const editar = renglon.querySelector<HTMLAnchorElement>('.editar-elemento')!;
-          editar.href = '/inventario/catalogo/?' + new URLSearchParams({ editar: elemento.id });
-          editar.setAttribute('aria-label', 'Editar ' + nombreElemento(elemento));
-          editar.hidden = false;
-        }
+        const nombre = nombreElemento(elemento);
+        const obtenerEnlace = (selector: string, href: string, etiqueta: string) => {
+          const enlace = renglon.querySelector<HTMLAnchorElement>(selector)!;
+          enlace.href = href;
+          enlace.setAttribute('aria-label', etiqueta + ' de ' + nombre);
+          enlace.hidden = false;
+          return enlace;
+        };
         const unidad = unidades.get(elemento.unidadId);
-        enlace.href = '/inventario/conteo/?' + new URLSearchParams({ elemento: elemento.id });
-        renglon.querySelector('strong')!.textContent = nombreElemento(elemento);
-        renglon.querySelector('span')!.textContent = [
-          categorias[elemento.categoria], unidad?.nombre, elemento.activo ? '' : 'Inactivo',
-        ].filter(Boolean).join(' · ');
         const existencia = saldos?.get(elemento.id);
         const saldo = renglon.querySelector<HTMLElement>('.saldo')!;
-        if (existencia) {
-          const simbolo = unidades.get(existencia.unidadId)?.simbolo ?? 'unidad de control';
-          saldo.textContent = 'Saldo: ' + existencia.cantidad + ' ' + simbolo;
-          const fecha = renglon.querySelector('time')!;
-          fecha.dateTime = existencia.actualizadaEn;
-          fecha.textContent = 'Saldo actualizado: ' + fechaJornada.format(new Date(existencia.actualizadaEn));
-          fecha.hidden = false;
-        } else if (saldos) {
-          saldo.textContent = existencia === null ? 'Sin conteo inicial' : 'Saldo sin información';
+        renglon.querySelector('h2')!.textContent = nombre;
+        renglon.querySelector('.categoria')!.textContent = [categorias[elemento.categoria], unidad?.nombre]
+          .filter(Boolean).join(' · ');
+        if (!elemento.activo) {
+          saldo.textContent = existencia ? 'Inactivo · ' + existencia.cantidad + ' ' +
+            (unidades.get(existencia.unidadId)?.simbolo ?? '') : 'Inactivo';
+        } else if (existencia) {
+          saldo.textContent = existencia.cantidad + ' ' +
+            (unidades.get(existencia.unidadId)?.simbolo ?? 'unidad de control') + ' en existencia';
+        } else if (existencia === null) {
+          saldo.textContent = 'Sin conteo inicial';
+          saldo.classList.add('sin-conteo');
+        } else {
+          saldo.textContent = 'Saldo sin consultar';
+        }
+
+        const conteoPendiente = sessionStorage.getItem(claveConteo(sesion, elemento.id)) !== null;
+        if (conteoPendiente || (elemento.activo && unidad && existencia === null && jornadaAbierta)) {
+          const etiqueta = conteoPendiente ? 'Revisar conteo pendiente' : 'Conteo inicial';
+          const enlace = obtenerEnlace('.contar', rutaConteo(elemento.id), etiqueta);
+          enlace.querySelector('span')!.textContent = etiqueta;
+        } else if (existencia) {
+          if (elemento.activo && unidad?.id === existencia.unidadId && jornadaAbierta) {
+            if (/[1-9]/.test(existencia.cantidad)) {
+              obtenerEnlace('.registrar-salida', rutaMovimiento('salida', elemento.id), 'Registrar salida');
+            } else {
+              obtenerEnlace('.registrar-entrada', rutaMovimiento('compra', elemento.id), 'Registrar entrada');
+            }
+          }
+          obtenerEnlace('.detalle', rutaConteo(elemento.id), 'Ver detalle');
+        } else {
+          renglon.querySelector<HTMLElement>('.acciones-elemento')!.hidden = true;
+        }
+
+        if (administra || elemento.activo) {
+          renglon.querySelector<HTMLElement>('.opciones-elemento')!.hidden = false;
+        }
+        if (administra) {
+          obtenerEnlace('.editar-elemento', '/inventario/catalogo/?' + new URLSearchParams({ editar: elemento.id }), 'Editar');
         }
         if (elemento.activo) {
-          renglon.querySelector<HTMLElement>('.acciones-disponibilidad')!.hidden = false;
           const etiqueta = renglon.querySelector<HTMLElement>('.disponibilidad')!;
-          const actual = disponibilidades?.get(elemento.id);
-          etiqueta.textContent = actual ? 'Disponibilidad: ' + estadosDisponibilidad[actual.estado]
-            : disponibilidades ? 'Disponibilidad sin confirmar' : '';
-          etiqueta.hidden = !disponibilidades;
-          const cambiar = renglon.querySelector<HTMLAnchorElement>('.cambiar-disponibilidad')!;
-          cambiar.href = '/inventario/disponibilidad/?' + new URLSearchParams({ elemento: elemento.id });
-          cambiar.setAttribute('aria-label', 'Cambiar disponibilidad de ' + nombreElemento(elemento));
+          etiqueta.dataset.elemento = elemento.id;
+          mostrarDisponibilidad(etiqueta, elemento.id);
+          obtenerEnlace('.cambiar-disponibilidad', '/inventario/disponibilidad/?' +
+            new URLSearchParams({ elemento: elemento.id }), 'Cambiar disponibilidad');
         }
         return renglon;
       }));
@@ -182,30 +271,47 @@ import { categorias } from '../../lib/catalogo';
       }
     }
 
-    buscar.addEventListener('input', filtrar);
-    categoria.addEventListener('change', filtrar);
-    reintentar.addEventListener('click', () => void cargarExistencias());
+    function aplicarFiltros() {
+      for (const campo of [buscar, categoria]) {
+        if (campo.value.trim()) filtros.set(campo.name, campo.value.trim());
+        else filtros.delete(campo.name);
+      }
+      history.replaceState(null, '', location.pathname + (filtros.size ? '?' + filtros : ''));
+      filtrar();
+    }
+
+    buscar.addEventListener('input', aplicarFiltros);
+    categoria.addEventListener('change', aplicarFiltros);
+    reintentar.addEventListener('click', () => void cargarEstado());
     reintentarDisponibilidad.addEventListener('click', () => void cargarDisponibilidades());
     window.addEventListener('storage', (evento) => {
-      if (evento.key === claveLocal || evento.key === null) revisarPendiente();
+      if (evento.key === claveLocal || evento.key === claveMovimientos || evento.key === null) revisarPendiente();
     });
     revisarPendiente();
     filtrar();
-    void cargarExistencias();
+    void cargarEstado();
     void cargarDisponibilidades();
   });
 </script>
 
 <style>
-  .acciones-disponibilidad {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.5rem 0.75rem;
-    padding: 0.75rem 1rem;
-    border-top: 1px solid var(--borde);
+  .inventario { gap: 0.75rem; }
+  .encabezado-inventario { display: grid; gap: 0.25rem; }
+  .operacion { gap: 0.375rem; }
+  .operacion .boton { padding-inline: 0.625rem; font-size: 0.9rem; }
+  #ayuda-inventario { color: var(--tenue); }
+  .busqueda { position: relative; }
+  .busqueda :global(.icono) { position: absolute; inset: 0.75rem auto auto 0.75rem; pointer-events: none; }
+  .busqueda input { padding-inline-start: 2.5rem; }
+  .tarjeta-elemento { display: grid; gap: 0.75rem; padding: 0.875rem; }
+  .tarjeta-elemento:nth-child(n + 51) { content-visibility: auto; contain-intrinsic-size: auto 11rem; }
+  .encabezado-elemento { display: grid; gap: 0.25rem; }
+  .saldo { font-weight: 750; }
+  .sin-conteo { color: var(--acento); }
+  .opciones-elemento { border-top: 1px solid var(--borde); padding-top: 0.125rem; }
+  .opciones-elemento p { margin-block: 0.25rem; }
+  .administracion nav { margin-top: 0.5rem; }
+  @media (min-width: 22rem) {
+    .filtros { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: end; }
   }
-
-  .acciones-disponibilidad p { color: var(--tenue); }
 </style>

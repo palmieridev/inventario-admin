@@ -1,11 +1,12 @@
 ---
+import Icono from '../../components/Icono.astro';
 import InventarioLayout from '../../layouts/InventarioLayout.astro';
 import { tiposHistorial } from '../../lib/consultas';
 ---
 
 <InventarioLayout title="Historial de movimientos">
   <section class="flujo" aria-labelledby="titulo-historial">
-    <a class="volver" href="/inventario/">Volver al inventario</a>
+    <a class="volver" href="/inventario/"><Icono nombre="atras" /> Volver al inventario</a>
     <h1 id="titulo-historial">Historial de movimientos</h1>
     <form id="filtros-historial" class="panel formulario">
       <div class="campo">
@@ -23,13 +24,13 @@ import { tiposHistorial } from '../../lib/consultas';
           {Object.entries(tiposHistorial).map(([valor, etiqueta]) => <option value={valor}>{etiqueta}</option>)}
         </select>
       </div>
-      <button type="submit">Aplicar filtros</button>
+      <button type="submit"><Icono nombre="filtro" /> Aplicar filtros</button>
     </form>
     <p id="estado-historial" class="texto-secundario" role="status" hidden></p>
     <p id="error-historial" class="error" role="alert" hidden></p>
     <ol id="lista-historial" class="lista"></ol>
-    <button id="mas-movimientos" class="secundario" type="button" hidden>Ver más movimientos</button>
-    <button id="reintentar-historial" class="secundario" type="button" hidden>Reintentar consulta</button>
+    <button id="mas-movimientos" class="secundario" type="button" hidden><Icono nombre="historial" /> Ver más movimientos</button>
+    <button id="reintentar-historial" class="secundario" type="button" hidden><Icono nombre="reintentar" /> Reintentar consulta</button>
     <template id="movimiento-historial">
       <li class="panel ficha">
         <h2></h2>
@@ -181,5 +182,5 @@ import { tiposHistorial } from '../../lib/consultas';
   }
 
   .lineas { margin: 0; padding-inline-start: 1.25rem; }
-  .lineas a { display: inline-block; min-height: 1.75rem; }
+  .lineas a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 </style>

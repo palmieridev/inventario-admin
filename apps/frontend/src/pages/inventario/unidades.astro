@@ -1,26 +1,27 @@
 ---
+import Icono from '../../components/Icono.astro';
 import InventarioLayout from '../../layouts/InventarioLayout.astro';
 ---
 
 <InventarioLayout title="Unidades de control">
   <section class="flujo">
-    <a class="volver" href="/inventario/">Volver al inventario</a>
+    <a class="volver" href="/inventario/"><Icono nombre="atras" /> Volver al inventario</a>
     <h1 id="titulo-unidad">Unidades de control</h1>
     <p id="unidad-no-disponible" class="aviso" hidden>La unidad seleccionada no está disponible en tu catálogo.</p>
     <div id="unidades-registradas" class="flujo" hidden>
-      <a class="boton" href="/inventario/unidades/?nueva">Nueva unidad</a>
+      <a class="boton" href="/inventario/unidades/?nueva"><Icono nombre="agregar" /> Nueva unidad</a>
       <ul id="lista-unidades" class="lista"></ul>
       <p id="sin-unidades" class="texto-secundario" hidden>Aún no hay unidades de control.</p>
     </div>
-    <form id="formulario-unidad" class="panel formulario" method="post" hidden>
+    <form id="formulario-unidad" class="panel formulario" method="post" autocomplete="off" hidden>
       <div class="campo">
         <label for="nombre-unidad">Nombre</label>
-        <input id="nombre-unidad" name="nombre" placeholder="Ej. kilogramo" required aria-describedby="error-nombre-unidad" />
+        <input id="nombre-unidad" name="nombre" placeholder="Ej. kilogramo…" required aria-describedby="error-nombre-unidad" />
         <p id="error-nombre-unidad" class="error" role="alert" hidden></p>
       </div>
       <div class="campo">
         <label for="simbolo">Símbolo</label>
-        <input id="simbolo" name="simbolo" placeholder="Ej. kg" required aria-describedby="error-simbolo" />
+        <input id="simbolo" name="simbolo" spellcheck="false" placeholder="Ej. kg…" required aria-describedby="error-simbolo" />
         <p id="error-simbolo" class="error" role="alert" hidden></p>
       </div>
       <div class="campo">
@@ -30,9 +31,9 @@ import InventarioLayout from '../../layouts/InventarioLayout.astro';
         <p id="ayuda-decimales" class="texto-secundario">Usa 0 para cantidades enteras.</p>
       </div>
       <p id="error-unidad" class="error" role="alert" hidden></p>
-      <button type="submit">Guardar unidad</button>
+      <button type="submit"><Icono nombre="confirmar" /> Guardar unidad</button>
       <p id="confirmacion-unidad" class="aviso" role="status" hidden></p>
-      <a class="volver" href="/inventario/unidades/">Ver todas las unidades</a>
+      <a class="volver" href="/inventario/unidades/"><Icono nombre="unidades" /> Ver todas las unidades</a>
     </form>
   </section>
 </InventarioLayout>

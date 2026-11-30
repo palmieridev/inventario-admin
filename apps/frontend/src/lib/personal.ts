@@ -50,8 +50,9 @@ export async function iniciarPersonal(): Promise<void> {
       fila.querySelector('.texto-secundario')!.textContent = persona.cuenta
         ? persona.cuenta + ' · ' + (tieneAcceso ? 'Acceso activo' : 'Acceso revocado')
         : 'Sin cuenta de acceso';
-      boton.textContent = tieneAcceso ? 'Revocar acceso' : 'Habilitar acceso';
-      boton.setAttribute('aria-label', boton.textContent + ' de ' + persona.nombre);
+      const etiqueta = tieneAcceso ? 'Revocar acceso' : 'Habilitar acceso';
+      boton.querySelector('span')!.textContent = etiqueta;
+      boton.setAttribute('aria-label', etiqueta + ' de ' + persona.nombre);
       boton.addEventListener('click', async () => {
         if (guardar.disabled || actualizandoAcceso) return;
         if (!persona.cuenta) {

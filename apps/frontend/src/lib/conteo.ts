@@ -4,16 +4,24 @@ import type {
 import { ErrorApi, solicitar } from './api';
 import { fechaJornada, validarCantidad } from './cantidades';
 import { cargarCatalogo, nombreElemento } from './catalogo';
+import { consultarJornadasAbiertas } from './consultas';
+import { advertirCapturaSinGuardar } from './formularios';
+import { rutaHistorialElemento, rutaMovimiento } from './rutas-inventario';
 import { mensajeError, mostrarAviso, revisarSesion } from './sesion';
+
+export function claveConteo(sesion: CuentaSesion, id: string): string {
+  return ['apertura', sesion.negocioId, sesion.id, id].join(':');
+}
 
 export async function iniciarConteo(sesion: CuentaSesion): Promise<void> {
   const id = new URLSearchParams(location.search).get('elemento');
+  const noDisponible = document.querySelector<HTMLElement>('#detalle-no-disponible')!;
   if (!id) {
-    document.querySelector<HTMLElement>('#detalle-no-disponible')!.hidden = false;
+    mostrarAviso(noDisponible, 'Elige un artículo del inventario para registrar su conteo inicial.');
     return;
   }
 
-  const claveLocal = ['apertura', sesion.negocioId, sesion.id, id].join(':');
+  const claveLocal = claveConteo(sesion, id);
   const guardado = sessionStorage.getItem(claveLocal);
   let pendiente = guardado ? JSON.parse(guardado) as RegistroApertura : undefined;
   const definicionPendiente = pendiente?.definicion;
@@ -24,19 +32,22 @@ export async function iniciarConteo(sesion: CuentaSesion): Promise<void> {
   const unidadId = pendiente?.unidadId ?? elemento?.unidadId;
   const unidad = definicionPendiente?.unidad ?? (unidadId && catalogo?.unidades.get(unidadId));
   if ((!pendiente && !elemento) || !unidad) {
-    document.querySelector<HTMLElement>('#detalle-no-disponible')!.hidden = false;
+    noDisponible.hidden = false;
     return;
   }
 
   let existencia: Existencia | null = null;
   let jornadas: JornadaAbierta[] = [];
-  if (!pendiente && elemento) {
+  if (!pendiente && elemento?.activo) {
     const [saldo, abiertas] = await Promise.all([
       solicitar<{ existencia: Existencia | null }>('/inventario/elementos/' + elemento.id + '/existencia'),
-      solicitar<JornadaAbierta[]>('/inventario/jornadas'),
+      consultarJornadasAbiertas(),
     ]);
     existencia = saldo.existencia;
     jornadas = abiertas;
+  } else if (!pendiente && elemento) {
+    const saldo = await solicitar<{ existencia: Existencia | null }>('/inventario/elementos/' + elemento.id + '/existencia');
+    existencia = saldo.existencia;
   }
 
   const definicion = definicionPendiente ?? elemento;
@@ -48,11 +59,13 @@ export async function iniciarConteo(sesion: CuentaSesion): Promise<void> {
   const cantidad = formulario.querySelector<HTMLInputElement>('#cantidad')!;
   const jornada = formulario.querySelector<HTMLSelectElement>('#jornada')!;
   const boton = formulario.querySelector<HTMLButtonElement>('button')!;
+  const etiquetaBoton = boton.querySelector('span')!;
   const selectorJornada = formulario.querySelector<HTMLElement>('#selector-jornada')!;
   const jornadaFija = formulario.querySelector<HTMLElement>('#jornada-conteo')!;
   const errorJornada = formulario.querySelector<HTMLElement>('#error-jornada')!;
   const errorCantidad = formulario.querySelector<HTMLElement>('#error-cantidad')!;
   const errorConteo = formulario.querySelector<HTMLElement>('#error-conteo')!;
+  const recargar = document.querySelector<HTMLButtonElement>('#recargar-conteo')!;
 
   const mensajePendiente = 'La confirmación está pendiente. Reintenta para verificar el mismo conteo.';
 
@@ -63,7 +76,7 @@ export async function iniciarConteo(sesion: CuentaSesion): Promise<void> {
     jornada.disabled = true;
     selectorJornada.hidden = true;
     jornadaFija.hidden = true;
-    boton.textContent = 'Reintentar confirmación';
+    etiquetaBoton.textContent = 'Reintentar confirmación';
     mostrarAviso(estado, mensaje);
   }
 
@@ -71,18 +84,40 @@ export async function iniciarConteo(sesion: CuentaSesion): Promise<void> {
   document.querySelector<HTMLElement>('#unidad-conteo')!.textContent =
     'Unidad de control: ' + unidad.nombre + ' (' + unidad.simbolo + ')';
   detalle.hidden = false;
-  if (elemento?.activo && existencia && jornadas.length) mostrarAccesoMovimientos(elemento.id);
+  if (existencia) {
+    const actualizacion = detalle.querySelector<HTMLElement>('#actualizacion-conteo')!;
+    const fecha = actualizacion.querySelector('time')!;
+    fecha.dateTime = existencia.actualizadaEn;
+    fecha.textContent = fechaJornada.format(new Date(existencia.actualizadaEn));
+    actualizacion.hidden = false;
+    mostrarEnlace('#historial-elemento', rutaHistorialElemento(id));
+  }
+  if (elemento?.activo && existencia && jornadas.length) mostrarAccesoMovimientos(elemento.id, existencia.cantidad);
 
-  function mostrarAccesoMovimientos(elementoId: string): void {
-    const movimientos = document.querySelector<HTMLAnchorElement>('#movimientos-elemento')!;
-    movimientos.href = '/inventario/movimientos/?' + new URLSearchParams({ elemento: elementoId });
-    movimientos.hidden = false;
+  function mostrarEnlace(selector: string, href: string): void {
+    const enlace = document.querySelector<HTMLAnchorElement>(selector)!;
+    enlace.href = href;
+    enlace.hidden = false;
+  }
+
+  function mostrarAccesoMovimientos(elementoId: string, saldo: string): void {
+    if (/[1-9]/.test(saldo)) mostrarEnlace('#salida-elemento', rutaMovimiento('salida', elementoId));
+    else mostrarEnlace('#entrada-elemento', rutaMovimiento('compra', elementoId));
+    mostrarEnlace('#movimientos-elemento', rutaMovimiento(undefined, elementoId));
   }
 
   if (!pendiente && (!elemento?.activo || existencia || jornadas.length === 0)) {
-    if (!elemento?.activo) mostrarAviso(estado, 'El elemento está inactivo.');
-    else if (existencia) mostrarAviso(estado, 'Existencia registrada: ' + existencia.cantidad + ' ' + unidad.simbolo + '.');
-    else mostrarAviso(estado, 'Se necesita una jornada abierta para registrar el conteo inicial.');
+    if (!elemento?.activo || existencia) document.querySelector('h1')!.textContent = 'Detalle del artículo';
+    const saldo = existencia ? 'Existencia registrada: ' + existencia.cantidad + ' ' + unidad.simbolo + '.' : '';
+    if (!elemento?.activo) {
+      mostrarAviso(estado, ['Artículo inactivo. Debe estar activo para registrar un conteo o movimiento.', saldo].filter(Boolean).join(' '));
+      if (sesion.rol === 'admin') {
+        mostrarEnlace('#editar-conteo', '/inventario/catalogo/?' + new URLSearchParams({ editar: id }));
+      }
+    } else {
+      mostrarAviso(estado, saldo || 'Sin conteo inicial.');
+      document.querySelector<HTMLElement>('#sin-jornada')!.hidden = jornadas.length > 0;
+    }
     return;
   }
 
@@ -105,7 +140,9 @@ export async function iniciarConteo(sesion: CuentaSesion): Promise<void> {
   jornada.required = jornadas.length > 1;
   jornadaFija.hidden = jornadas.length !== 1;
   formulario.hidden = false;
+  if (!pendiente) mostrarAviso(estado, 'Cuenta las unidades que tienes ahora e ingresa el total.');
   mostrarPendiente();
+  advertirCapturaSinGuardar(formulario, () => Boolean(pendiente) || boton.disabled);
 
   formulario.addEventListener('submit', async (evento) => {
     evento.preventDefault();
@@ -137,12 +174,19 @@ export async function iniciarConteo(sesion: CuentaSesion): Promise<void> {
           unidad: { nombre: unidad.nombre, simbolo: unidad.simbolo, decimales: unidad.decimales },
         },
       };
-      sessionStorage.setItem(claveLocal, JSON.stringify(intento));
+      try {
+        sessionStorage.setItem(claveLocal, JSON.stringify(intento));
+      } catch {
+        mostrarAviso(errorConteo, 'No se pudo guardar la captura para reintentar. Revisa el almacenamiento del navegador.');
+        errorConteo.focus();
+        return;
+      }
       pendiente = intento;
     }
 
     boton.disabled = true;
     mostrarPendiente('Confirmando el conteo…');
+    etiquetaBoton.textContent = 'Confirmando…';
     try {
       const solicitud = pendiente.definicion ? pendiente : { ...pendiente, soloConfirmada: true };
       const apertura = await solicitar<AperturaConfirmada>('/inventario/aperturas', 'POST', solicitud);
@@ -150,19 +194,20 @@ export async function iniciarConteo(sesion: CuentaSesion): Promise<void> {
       formulario.hidden = true;
       mostrarAviso(estado, '');
       mostrarAviso(confirmacion, 'Conteo confirmado de ' + titulo + ': ' + apertura.cantidad + ' ' + unidad.simbolo + '.');
-      mostrarAccesoMovimientos(apertura.elementoId);
+      mostrarAccesoMovimientos(apertura.elementoId, apertura.cantidad);
+      mostrarEnlace('#historial-elemento', rutaHistorialElemento(apertura.elementoId));
       confirmacion.focus();
     } catch (error) {
       if (revisarSesion(error)) return;
       boton.disabled = false;
-      if (error instanceof ErrorApi && error.estado >= 400 && error.estado < 500) {
+      if (error instanceof ErrorApi && error.estado >= 400 && error.estado < 500 && error.estado !== 408) {
         sessionStorage.removeItem(claveLocal);
         pendiente = undefined;
         cantidad.readOnly = false;
         jornada.disabled = false;
         selectorJornada.hidden = jornadas.length <= 1;
         jornadaFija.hidden = jornadas.length !== 1;
-        boton.textContent = 'Confirmar conteo inicial';
+        etiquetaBoton.textContent = 'Confirmar conteo inicial';
         mostrarAviso(estado, '');
         const mensaje = mensajeError(error);
         if (error.codigo === 'datos_invalidos' && mensaje.startsWith('La cantidad')) {
@@ -171,17 +216,21 @@ export async function iniciarConteo(sesion: CuentaSesion): Promise<void> {
           cantidad.focus();
         } else if (error.codigo === 'jornada_cerrada' || error.codigo === 'jornada_no_iniciada') {
           mostrarAviso(selectorJornada.hidden ? errorConteo : errorJornada,
-            mensaje + ' Vuelve a abrir el elemento para consultar las jornadas abiertas.');
+            mensaje + ' Vuelve a consultar las jornadas abiertas.');
         } else {
           mostrarAviso(errorConteo, mensaje);
         }
         if (jornadas.length === 0 ||
-          ['apertura_existente', 'elemento_inactivo', 'catalogo_cambiado'].includes(error.codigo)) {
+          ['apertura_existente', 'elemento_inactivo', 'catalogo_cambiado', 'jornada_cerrada', 'jornada_no_iniciada'].includes(error.codigo)) {
           boton.disabled = true;
+          recargar.hidden = false;
         }
+        if (!errorConteo.hidden) errorConteo.focus();
+        else if (!errorJornada.hidden) jornada.focus();
       } else {
         mostrarPendiente();
         mostrarAviso(errorConteo, mensajeError(error));
+        errorConteo.focus();
       }
     }
   });

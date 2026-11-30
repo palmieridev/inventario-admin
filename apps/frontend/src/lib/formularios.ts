@@ -15,3 +15,12 @@ export function errorCampo(campo: HTMLInputElement | HTMLSelectElement, mensaje:
 export function textoValido(texto: string, maximo: number): boolean {
   return texto.length > 0 && [...texto].length <= maximo && !/\p{Cc}/u.test(texto);
 }
+
+export function advertirCapturaSinGuardar(formulario: HTMLFormElement, estaGuardada: () => boolean): void {
+  formulario.addEventListener('input', () => {
+    window.addEventListener('beforeunload', (evento) => {
+      if (formulario.hidden || estaGuardada()) return;
+      evento.preventDefault();
+    });
+  }, { once: true });
+}
