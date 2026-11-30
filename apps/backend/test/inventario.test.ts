@@ -75,6 +75,105 @@ async function iniciarSesion(cuenta: string, remoteAddress = '127.0.0.1') {
   return { respuesta, cabecera, cookie: cabecera.split(';')[0]! };
 }
 
+test('da de alta un negocio nuevo con su primer admin y conserva el aislamiento y el alta de staff', async () => {
+  const vecino = await negocio('Otro negocio');
+  await catalogo.crearUnidad(vecino.admin, { nombre: 'Unidad vecina', simbolo: 'pza', decimales: 0 });
+
+  const alta = await app.inject({
+    method: 'POST', url: '/api/negocios',
+    payload: {
+      nombreNegocio: ' Puesto de quesadillas ', nombre: ' Encargada de prueba ', cuenta: ' ADMIN.QUESADILLAS ',
+      contrasena, negocioId: vecino.id, rol: 'staff',
+    },
+  });
+  assert.equal(alta.statusCode, 201, alta.body);
+  assert.equal(alta.headers['set-cookie'], undefined);
+  const { negocioId } = alta.json();
+  assert.notEqual(negocioId, vecino.id);
+  const registro = await pool.query(
+    'SELECT negocios.nombre, usuarios.id AS usuario_id, usuarios.cuenta '
+    + 'FROM negocios JOIN usuarios ON negocios.id = usuarios.negocio_id WHERE negocios.id = $1', [negocioId],
+  );
+  assert.equal(registro.rowCount, 1);
+  assert.equal(registro.rows[0].nombre, 'Puesto de quesadillas');
+  assert.equal(registro.rows[0].cuenta, 'admin.quesadillas');
+
+  const admin = await iniciarSesion('admin.quesadillas', '192.0.2.21');
+  assert.deepEqual(admin.respuesta.json(), {
+    id: registro.rows[0].usuario_id, negocioId, nombre: 'Encargada de prueba', rol: 'admin',
+  });
+  const headers = { cookie: admin.cookie };
+  const unidades = await app.inject({ method: 'GET', url: '/api/inventario/unidades', headers });
+  assert.equal(unidades.statusCode, 200, unidades.body);
+  assert.deepEqual(unidades.json(), []);
+
+  const personal = await app.inject({ method: 'GET', url: '/api/personal', headers });
+  assert.equal(personal.statusCode, 200, personal.body);
+  assert.deepEqual(personal.json(), []);
+  const crearStaff = await app.inject({
+    method: 'POST', url: '/api/personal', headers,
+    payload: { nombre: 'Personal de prueba', cuenta: 'staff.quesadillas', contrasena },
+  });
+  assert.equal(crearStaff.statusCode, 201, crearStaff.body);
+  const staff = await iniciarSesion('staff.quesadillas', '192.0.2.21');
+  assert.deepEqual(staff.respuesta.json(), {
+    id: crearStaff.json().id, negocioId, nombre: 'Personal de prueba', rol: 'staff',
+  });
+});
+
+test('valida los campos de alta en el servidor y limita los intentos por dirección', async () => {
+  const datos = { nombreNegocio: 'Negocio no registrado', nombre: 'Encargado', cuenta: 'admin.invalida', contrasena };
+  const intentar = (cambios: object) => app.inject({
+    method: 'POST', url: '/api/negocios', remoteAddress: '192.0.2.22', payload: { ...datos, ...cambios },
+  });
+  for (const cambios of [
+    { nombreNegocio: '  ' }, { nombre: 'a'.repeat(121) }, { cuenta: 'cuénta' },
+    { contrasena: 'corta' }, { contrasena: '🍋'.repeat(65) },
+  ]) {
+    const invalida = await intentar(cambios);
+    assert.equal(invalida.statusCode, 400, invalida.body);
+    assert.equal(invalida.json().codigo, 'datos_invalidos');
+  }
+  assert.equal((await intentar({})).statusCode, 429);
+  assert.equal((await pool.query('SELECT id FROM negocios WHERE nombre = $1', [datos.nombreNegocio])).rowCount, 0);
+});
+
+test('revierte el negocio cuando el registro concurrente de la misma cuenta pierde la carrera', async () => {
+  const intentar = (nombreNegocio: string, cuenta: string) => app.inject({
+    method: 'POST', url: '/api/negocios', remoteAddress: '192.0.2.23',
+    payload: { nombreNegocio, nombre: 'Encargado', cuenta, contrasena },
+  });
+  const resultados = await Promise.all([
+    intentar('Negocio con cuenta única A', 'admin.unica'),
+    intentar('Negocio con cuenta única B', ' ADMIN.UNICA '),
+  ]);
+  assert.deepEqual(resultados.map((respuesta) => respuesta.statusCode).sort(), [201, 409]);
+  assert.equal(resultados.find((respuesta) => respuesta.statusCode === 409)!.json().codigo, 'cuenta_ocupada');
+  const negocios = await pool.query("SELECT id FROM negocios WHERE nombre LIKE 'Negocio con cuenta única %'");
+  const confirmada = resultados.find((respuesta) => respuesta.statusCode === 201)!.json();
+  assert.deepEqual(negocios.rows, [{ id: confirmada.negocioId }]);
+  const duplicada = await intentar('Negocio con cuenta única C', 'admin.unica');
+  assert.equal(duplicada.statusCode, 409);
+  assert.equal(duplicada.json().codigo, 'cuenta_ocupada');
+  assert.equal((await pool.query('SELECT id FROM negocios WHERE nombre = $1', ['Negocio con cuenta única C'])).rowCount, 0);
+});
+
+test('revierte el negocio ante otro error de PostgreSQL al insertar la primera cuenta', async () => {
+  const nombreNegocio = 'Negocio revertido';
+  await pool.query("ALTER TABLE usuarios ADD CONSTRAINT falla_alta_prueba CHECK (cuenta <> 'admin.falla')");
+  try {
+    const falla = await app.inject({
+      method: 'POST', url: '/api/negocios', remoteAddress: '192.0.2.24',
+      payload: { nombreNegocio, nombre: 'Encargado', cuenta: 'admin.falla', contrasena },
+    });
+    assert.equal(falla.statusCode, 500, falla.body);
+    assert.equal(falla.json().codigo, 'error_interno');
+    assert.equal((await pool.query('SELECT id FROM negocios WHERE nombre = $1', [nombreNegocio])).rowCount, 0);
+  } finally {
+    await pool.query('ALTER TABLE usuarios DROP CONSTRAINT falla_alta_prueba');
+  }
+});
+
 test('emite sesiones opacas, consulta la cuenta vigente y cierra o expira cada sesión por separado', async () => {
   const puesto = await negocio('Puesto con acceso');
   await asignarCuenta(puesto.admin, 'admin.sesion');

@@ -13,7 +13,15 @@ export function errorCampo(campo: HTMLInputElement | HTMLSelectElement, mensaje:
 }
 
 export function textoValido(texto: string, maximo: number): boolean {
-  return texto.length > 0 && [...texto].length <= maximo && !/\p{Cc}/u.test(texto);
+  return texto.length > 0 && [...texto].length <= maximo && !/[\p{Cc}\p{Cs}]/u.test(texto);
+}
+
+export function cuentaValida(cuenta: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]{2,63}$/i.test(cuenta);
+}
+
+export function contrasenaNuevaValida(contrasena: string): boolean {
+  return !!contrasena.trim() && [...contrasena].length >= 12 && new TextEncoder().encode(contrasena).length <= 256;
 }
 
 export function advertirCapturaSinGuardar(formulario: HTMLFormElement, estaGuardada: () => boolean): void {

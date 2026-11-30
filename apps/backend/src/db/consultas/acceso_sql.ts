@@ -244,6 +244,65 @@ export async function eliminarSesion(client: Client, args: EliminarSesionArgs): 
     });
 }
 
+export const crearNegocioQuery = `-- name: CrearNegocio :one
+INSERT INTO negocios (nombre)
+VALUES ($1)
+RETURNING id`;
+
+export interface CrearNegocioArgs {
+    nombre: string;
+}
+
+export interface CrearNegocioRow {
+    id: string;
+}
+
+export async function crearNegocio(client: Client, args: CrearNegocioArgs): Promise<CrearNegocioRow | null> {
+    const result = await client.query({
+        text: crearNegocioQuery,
+        values: [args.nombre],
+        rowMode: "array"
+    });
+    if (result.rows.length !== 1) {
+        return null;
+    }
+    const row = result.rows[0]!;
+    return {
+        id: row[0]
+    };
+}
+
+export const crearAdminInicialQuery = `-- name: CrearAdminInicial :one
+INSERT INTO usuarios (negocio_id, nombre, cuenta, clave_derivada, rol)
+VALUES ($1, $2, $3, $4, 'admin')
+RETURNING id`;
+
+export interface CrearAdminInicialArgs {
+    negocioId: string;
+    nombre: string;
+    cuenta: string | null;
+    claveDerivada: string | null;
+}
+
+export interface CrearAdminInicialRow {
+    id: string;
+}
+
+export async function crearAdminInicial(client: Client, args: CrearAdminInicialArgs): Promise<CrearAdminInicialRow | null> {
+    const result = await client.query({
+        text: crearAdminInicialQuery,
+        values: [args.negocioId, args.nombre, args.cuenta, args.claveDerivada],
+        rowMode: "array"
+    });
+    if (result.rows.length !== 1) {
+        return null;
+    }
+    const row = result.rows[0]!;
+    return {
+        id: row[0]
+    };
+}
+
 export const listarPersonalQuery = `-- name: ListarPersonal :many
 SELECT id, nombre, cuenta, activo
 FROM usuarios

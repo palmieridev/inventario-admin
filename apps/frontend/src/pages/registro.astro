@@ -1,0 +1,121 @@
+---
+import AccesoLayout from '../layouts/AccesoLayout.astro';
+---
+
+<AccesoLayout titulo="Registrar un negocio">
+  <form id="alta-negocio" class="panel formulario" method="post" novalidate>
+    <div class="campo">
+      <label for="nombre-negocio">Nombre del negocio</label>
+      <input id="nombre-negocio" name="nombreNegocio" autocomplete="organization" required maxlength="240"
+        aria-describedby="error-nombre-negocio" />
+      <p id="error-nombre-negocio" class="error" role="alert" hidden></p>
+    </div>
+    <div class="campo">
+      <label for="nombre">Nombre del propietario o encargado</label>
+      <input id="nombre" name="nombre" autocomplete="name" required maxlength="240"
+        aria-describedby="error-nombre" />
+      <p id="error-nombre" class="error" role="alert" hidden></p>
+    </div>
+    <div class="campo">
+      <label for="cuenta">Cuenta</label>
+      <input id="cuenta" name="cuenta" autocomplete="username" autocapitalize="none" spellcheck="false"
+        required minlength="3" maxlength="64" aria-describedby="ayuda-cuenta error-cuenta" />
+      <p id="ayuda-cuenta" class="texto-secundario">Usa de 3 a 64 caracteres. Empieza con una letra sin acento o un número.</p>
+      <p id="error-cuenta" class="error" role="alert" hidden></p>
+    </div>
+    <div class="campo">
+      <label for="contrasena">Contraseña</label>
+      <input id="contrasena" name="contrasena" type="password" autocomplete="new-password"
+        required minlength="12" maxlength="256" aria-describedby="ayuda-contrasena error-contrasena" />
+      <p id="ayuda-contrasena" class="texto-secundario">Usa al menos 12 caracteres.</p>
+      <p id="error-contrasena" class="error" role="alert" hidden></p>
+    </div>
+    <p id="error-alta" class="error" role="alert" hidden></p>
+    <a id="comprobar-registro" class="boton secundario" href="/?sesion=registro" hidden>
+      Comprobar el registro al iniciar sesión
+    </a>
+    <button type="submit" disabled>Registrar negocio</button>
+  </form>
+  <a id="volver-acceso" class="boton secundario" href="/">Volver al acceso</a>
+  <section id="alta-confirmada" class="panel formulario" aria-labelledby="titulo-confirmacion" hidden>
+    <h2 id="titulo-confirmacion" tabindex="-1">Negocio registrado</h2>
+    <p>Inicia sesión con la cuenta y la contraseña que acabas de crear.</p>
+    <a class="boton" href="/?sesion=registro">Iniciar sesión</a>
+  </section>
+  <noscript>Activa JavaScript para registrar un negocio.</noscript>
+</AccesoLayout>
+
+<script>
+  import type { AltaNegocio, NegocioRegistrado } from '@inventario/contracts';
+  import { ErrorApi, solicitar } from '../lib/api';
+  import { contrasenaNuevaValida, cuentaValida, errorCampo, limpiarFormulario, textoValido } from '../lib/formularios';
+  import { mensajeError, mostrarAviso, recargarAlVolver } from '../lib/sesion';
+
+  const formulario = document.querySelector<HTMLFormElement>('#alta-negocio')!;
+  const guardar = formulario.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  const nombreNegocio = formulario.querySelector<HTMLInputElement>('#nombre-negocio')!;
+  const nombre = formulario.querySelector<HTMLInputElement>('#nombre')!;
+  const cuenta = formulario.querySelector<HTMLInputElement>('#cuenta')!;
+  const contrasena = formulario.querySelector<HTMLInputElement>('#contrasena')!;
+  const errorAlta = formulario.querySelector<HTMLElement>('#error-alta')!;
+  const comprobar = formulario.querySelector<HTMLAnchorElement>('#comprobar-registro')!;
+  const volver = document.querySelector<HTMLAnchorElement>('#volver-acceso')!;
+  const confirmacion = document.querySelector<HTMLElement>('#alta-confirmada')!;
+
+  recargarAlVolver();
+
+  formulario.addEventListener('submit', async (evento) => {
+    evento.preventDefault();
+    if (guardar.disabled) return;
+    limpiarFormulario(formulario);
+
+    const datos: AltaNegocio = {
+      nombreNegocio: nombreNegocio.value.trim(),
+      nombre: nombre.value.trim(),
+      cuenta: cuenta.value.trim(),
+      contrasena: contrasena.value,
+    };
+    if (!textoValido(datos.nombreNegocio, 120)) {
+      errorCampo(nombreNegocio, 'Escribe un nombre de negocio de hasta 120 caracteres.');
+      return;
+    }
+    if (!textoValido(datos.nombre, 120)) {
+      errorCampo(nombre, 'Escribe un nombre de hasta 120 caracteres.');
+      return;
+    }
+    if (!cuentaValida(datos.cuenta)) {
+      errorCampo(cuenta, 'Usa de 3 a 64 caracteres. Empieza con una letra sin acento o un número y usa solo letras sin acentos, números, puntos, guiones o guiones bajos.');
+      return;
+    }
+    if (!contrasenaNuevaValida(datos.contrasena)) {
+      errorCampo(contrasena, 'Usa al menos 12 caracteres y una contraseña de hasta 256 bytes.');
+      return;
+    }
+
+    guardar.disabled = true;
+    guardar.textContent = 'Registrando…';
+    try {
+      await solicitar<NegocioRegistrado>('/negocios', 'POST', datos);
+      formulario.reset();
+      formulario.hidden = true;
+      volver.hidden = true;
+      confirmacion.hidden = false;
+      confirmacion.querySelector<HTMLElement>('h2')!.focus();
+    } catch (error) {
+      if (error instanceof ErrorApi && error.codigo === 'cuenta_ocupada') {
+        errorCampo(cuenta, 'Ese nombre de cuenta ya está en uso. Si ya registraste el negocio, inicia sesión. Si la cuenta pertenece a otra persona, elige otro nombre.');
+        comprobar.hidden = false;
+      } else if (error instanceof ErrorApi && (error.codigo === 'sin_respuesta' || error.estado >= 500)) {
+        mostrarAviso(errorAlta, 'No se pudo confirmar el registro. Intenta iniciar sesión con la cuenta que elegiste antes de volver a enviar el formulario.');
+        comprobar.hidden = false;
+      } else {
+        mostrarAviso(errorAlta, mensajeError(error));
+      }
+    } finally {
+      guardar.disabled = false;
+      guardar.textContent = 'Registrar negocio';
+    }
+  });
+
+  guardar.disabled = false;
+</script>

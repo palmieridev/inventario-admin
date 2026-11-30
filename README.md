@@ -77,6 +77,12 @@ unset INVENTARIO_DEV_PASSWORD
 
 Las cuatro cuentas se crean con la contraseña introducida. Al repetir la carga se conservan las cuentas, las contraseñas y el inventario existentes. Con `pnpm dev`, el servidor de Astro reenvía `/api` al backend local para que el frontend pueda utilizar la sesión desde el mismo origen. Las rutas y permisos se documentan en [apps/backend/README.md](apps/backend/README.md).
 
+### Alta de un negocio
+
+Desde **Acceso al negocio**, selecciona **Registrar un negocio**. Captura el nombre del negocio, el nombre del propietario o encargado y sus credenciales. El alta por autoservicio crea el negocio y su primera cuenta `admin`. Una vez confirmado el registro, inicia sesión con esa cuenta para administrar el catálogo y dar de alta cuentas `staff` en **Personal autorizado**.
+
+El negocio se registra con el catálogo vacío y sin jornada abierta. El conteo inicial y los movimientos requieren una jornada abierta.
+
 ### Recorrido de A07
 
 1. Abre el frontend e inicia sesión con una de las cuentas ficticias.
