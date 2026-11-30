@@ -35,9 +35,6 @@ import AccesoLayout from '../layouts/AccesoLayout.astro';
   const errorAcceso = document.querySelector<HTMLElement>('#error-acceso')!;
 
   recargarAlVolver();
-  if (new URLSearchParams(location.search).get('sesion') === 'vencida') {
-    mostrarAviso(aviso, 'Inicia sesión para acceder al inventario.');
-  }
 
   formulario.addEventListener('submit', async (evento) => {
     evento.preventDefault();
@@ -66,7 +63,16 @@ import AccesoLayout from '../layouts/AccesoLayout.astro';
     }
   });
 
-  solicitar<CuentaSesion>('/sesion')
-    .then(() => location.replace('/inventario/'))
-    .catch(() => { boton.disabled = false; });
+  const motivoAcceso = new URLSearchParams(location.search).get('sesion');
+  if (motivoAcceso === 'registro') {
+    mostrarAviso(aviso, 'Inicia sesión con la cuenta que elegiste al registrar el negocio.');
+    boton.disabled = false;
+  } else {
+    if (motivoAcceso === 'vencida') {
+      mostrarAviso(aviso, 'Inicia sesión para acceder al inventario.');
+    }
+    solicitar<CuentaSesion>('/sesion')
+      .then(() => location.replace('/inventario/'))
+      .catch(() => { boton.disabled = false; });
+  }
 </script>

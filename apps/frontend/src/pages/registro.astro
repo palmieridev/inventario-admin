@@ -31,13 +31,16 @@ import AccesoLayout from '../layouts/AccesoLayout.astro';
       <p id="error-contrasena" class="error" role="alert" hidden></p>
     </div>
     <p id="error-alta" class="error" role="alert" hidden></p>
+    <a id="comprobar-registro" class="boton secundario" href="/?sesion=registro" hidden>
+      Comprobar el registro al iniciar sesión
+    </a>
     <button type="submit" disabled>Registrar negocio</button>
   </form>
   <a id="volver-acceso" class="boton secundario" href="/">Volver al acceso</a>
   <section id="alta-confirmada" class="panel formulario" aria-labelledby="titulo-confirmacion" hidden>
     <h2 id="titulo-confirmacion" tabindex="-1">Negocio registrado</h2>
     <p>Inicia sesión con la cuenta y la contraseña que acabas de crear.</p>
-    <a class="boton" href="/">Iniciar sesión</a>
+    <a class="boton" href="/?sesion=registro">Iniciar sesión</a>
   </section>
   <noscript>Activa JavaScript para registrar un negocio.</noscript>
 </AccesoLayout>
@@ -55,6 +58,7 @@ import AccesoLayout from '../layouts/AccesoLayout.astro';
   const cuenta = formulario.querySelector<HTMLInputElement>('#cuenta')!;
   const contrasena = formulario.querySelector<HTMLInputElement>('#contrasena')!;
   const errorAlta = formulario.querySelector<HTMLElement>('#error-alta')!;
+  const comprobar = formulario.querySelector<HTMLAnchorElement>('#comprobar-registro')!;
   const volver = document.querySelector<HTMLAnchorElement>('#volver-acceso')!;
   const confirmacion = document.querySelector<HTMLElement>('#alta-confirmada')!;
 
@@ -99,9 +103,11 @@ import AccesoLayout from '../layouts/AccesoLayout.astro';
       confirmacion.querySelector<HTMLElement>('h2')!.focus();
     } catch (error) {
       if (error instanceof ErrorApi && error.codigo === 'cuenta_ocupada') {
-        errorCampo(cuenta, 'Ese nombre de cuenta ya está en uso. Elige otro.');
-      } else if (error instanceof ErrorApi && error.codigo === 'sin_respuesta') {
-        mostrarAviso(errorAlta, 'No se pudo confirmar el registro. Intenta iniciar sesión con la cuenta que elegiste antes de volver a registrarla.');
+        errorCampo(cuenta, 'Ese nombre de cuenta ya está en uso. Si ya registraste el negocio, inicia sesión. Si la cuenta pertenece a otra persona, elige otro nombre.');
+        comprobar.hidden = false;
+      } else if (error instanceof ErrorApi && (error.codigo === 'sin_respuesta' || error.estado >= 500)) {
+        mostrarAviso(errorAlta, 'No se pudo confirmar el registro. Intenta iniciar sesión con la cuenta que elegiste antes de volver a enviar el formulario.');
+        comprobar.hidden = false;
       } else {
         mostrarAviso(errorAlta, mensajeError(error));
       }
