@@ -1,6 +1,6 @@
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
-import Fastify from 'fastify';
+import Fastify, { type FastifyRequest } from 'fastify';
 import type { HealthResponse, ReadinessResponse } from '@inventario/contracts';
 import type { Pool } from 'pg';
 import { registrarRutasPersonal } from './acceso/rutas-personal.js';
@@ -13,6 +13,7 @@ interface OpcionesApp {
   cookieSegura: boolean;
   logger?: boolean;
   proxiesDeConfianza?: string[];
+  ipParaLimite?: (request: FastifyRequest) => string;
 }
 
 const estadosError: Record<ErrorInventario['codigo'], number> = {
@@ -40,7 +41,7 @@ const estadosError: Record<ErrorInventario['codigo'], number> = {
   saldo_excedido: 409,
 };
 
-export function createApp(pool: Pool, { cookieSegura, logger = true, proxiesDeConfianza = [] }: OpcionesApp) {
+export function createApp(pool: Pool, { cookieSegura, logger = true, proxiesDeConfianza = [], ipParaLimite }: OpcionesApp) {
   const app = Fastify({
     logger,
     trustProxy: proxiesDeConfianza.length > 0 ? proxiesDeConfianza : false,
@@ -92,7 +93,7 @@ export function createApp(pool: Pool, { cookieSegura, logger = true, proxiesDeCo
       return reply.code(500).send({ codigo: 'error_interno', mensaje: 'No se pudo completar la operación.' });
     });
     await api.register(cookie);
-    await api.register(rateLimit, { global: false });
+    await api.register(rateLimit, { global: false, ...(ipParaLimite && { keyGenerator: ipParaLimite }) });
     registrarRutasSesion(api, pool, cookieSegura);
     registrarRutasPersonal(api, pool);
     registrarRutasInventario(api, pool);
