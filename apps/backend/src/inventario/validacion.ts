@@ -15,6 +15,7 @@ type CodigoInventario =
   | 'apertura_existente'
   | 'apertura_no_confirmada'
   | 'movimiento_no_confirmado'
+  | 'disponibilidad_no_confirmada'
   | 'reintento_distinto'
   | 'conteo_requerido'
   | 'saldo_cambiado'

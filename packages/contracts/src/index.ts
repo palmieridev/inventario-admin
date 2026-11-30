@@ -62,6 +62,21 @@ export interface Elemento extends DatosElemento {
   activo: boolean;
 }
 
+export const ESTADOS_DISPONIBILIDAD = ['disponible', 'agotado', 'no_ofrecido'] as const;
+export type EstadoDisponibilidad = typeof ESTADOS_DISPONIBILIDAD[number];
+
+export interface RegistroDisponibilidad {
+  estado: EstadoDisponibilidad;
+  claveReintento: string;
+  soloConfirmada?: boolean;
+}
+
+export interface DisponibilidadConfirmada {
+  elementoId: string;
+  estado: EstadoDisponibilidad;
+  actualizadaEn: string;
+}
+
 export interface JornadaAbierta {
   id: string;
   iniciadaEn: string;

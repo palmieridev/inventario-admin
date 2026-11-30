@@ -589,6 +589,168 @@ async function escenarioMovimientos() {
     saldo: async (id: string) => (await inventario.consultarExistencia(puesto.staff, id))?.cantidad };
 }
 
+const rutaDisponibilidad = '/api/inventario/disponibilidad';
+
+function leerDisponibilidad(cookie?: string) {
+  return app.inject({ method: 'GET', url: rutaDisponibilidad, ...(cookie && { headers: { cookie } }) });
+}
+
+function confirmarDisponibilidad(elementoId: string, payload: object, cookie?: string) {
+  return app.inject({
+    method: 'PUT', url: '/api/inventario/elementos/' + elementoId + '/disponibilidad',
+    payload, ...(cookie && { headers: { cookie } }),
+  });
+}
+
+test('RF-14: ambos roles operan por negocio y la consulta omite elementos inactivos o sin confirmar', async () => {
+  const puesto = await escenarioMovimientos();
+  const otro = await escenarioMovimientos();
+  await asignarCuenta(puesto.admin, 'rf14.admin');
+  await asignarCuenta(puesto.staff, 'rf14.staff');
+  await asignarCuenta(otro.staff, 'rf14.vecino');
+  const admin = (await iniciarSesion('rf14.admin', '192.0.2.140')).cookie;
+  const staff = (await iniciarSesion('rf14.staff', '192.0.2.140')).cookie;
+  const vecino = (await iniciarSesion('rf14.vecino', '192.0.2.140')).cookie;
+  const elementoId = puesto.preparado.elementoId;
+  const intento = { estado: 'agotado', claveReintento: randomUUID() };
+
+  assert.equal((await leerDisponibilidad()).statusCode, 401);
+  assert.equal((await confirmarDisponibilidad(elementoId, intento)).statusCode, 401);
+  assert.deepEqual((await leerDisponibilidad(staff)).json(), []);
+  const ajeno = await confirmarDisponibilidad(elementoId, intento, vecino);
+  assert.equal(ajeno.statusCode, 404, ajeno.body);
+  assert.equal(ajeno.json().codigo, 'no_encontrado');
+
+  const confirmada = await confirmarDisponibilidad(elementoId, intento, staff);
+  assert.equal(confirmada.statusCode, 200, confirmada.body);
+  const registroVecino = await confirmarDisponibilidad(otro.bebida.elementoId, intento, vecino);
+  assert.equal(registroVecino.statusCode, 200, registroVecino.body);
+  assert.deepEqual((await leerDisponibilidad(admin)).json(), [confirmada.json()]);
+  assert.deepEqual((await leerDisponibilidad(vecino)).json(), [registroVecino.json()]);
+
+  const elemento = (await catalogo.listarElementos(puesto.admin)).find((e) => e.id === elementoId)!;
+  await catalogo.modificarElemento(puesto.admin, elementoId, { ...elemento, activo: false });
+  assert.deepEqual((await leerDisponibilidad(admin)).json(), []);
+  const inactiva = await confirmarDisponibilidad(elementoId, { ...intento, claveReintento: randomUUID() }, admin);
+  assert.equal(inactiva.statusCode, 409, inactiva.body);
+  assert.equal(inactiva.json().codigo, 'elemento_inactivo');
+  const recuperada = await confirmarDisponibilidad(elementoId, { ...intento, soloConfirmada: true }, staff);
+  assert.equal(recuperada.statusCode, 200, recuperada.body);
+  assert.deepEqual(recuperada.json(), confirmada.json());
+
+  const revocada = await app.inject({
+    method: 'PATCH', url: '/api/personal/' + puesto.staff, payload: { activo: false }, headers: { cookie: admin },
+  });
+  assert.equal(revocada.statusCode, 200, revocada.body);
+  assert.equal((await leerDisponibilidad(staff)).statusCode, 401);
+  assert.equal((await confirmarDisponibilidad(elementoId, intento, staff)).statusCode, 401);
+});
+
+test('RF-14: conserva cada transición por variante y mantiene el saldo separado de la disponibilidad', async () => {
+  const p = await escenarioMovimientos();
+  await asignarCuenta(p.admin, 'rf14.transiciones');
+  const { cookie } = await iniciarSesion('rf14.transiciones', '192.0.2.141');
+  const verde = await catalogo.crearElemento(p.admin, {
+    nombre: 'Tamal', variante: 'Verde', categoria: 'preparado', unidadId: p.unidad.id,
+  });
+  const dulce = await catalogo.crearElemento(p.admin, { ...verde, variante: 'Dulce' });
+  await inventario.registrarApertura(p.staff, {
+    jornadaId: p.jornadaId, elementoId: verde.id, unidadId: p.unidad.id, cantidad: '10', claveReintento: randomUUID(),
+  });
+  const saldoInicial = await inventario.consultarExistencia(p.staff, verde.id);
+  const confirmar = async (elementoId: string, estado: string) => {
+    const claveReintento = randomUUID();
+    const r = await confirmarDisponibilidad(elementoId, { estado, claveReintento }, cookie);
+    assert.equal(r.statusCode, 200, r.body);
+    const { actualizadaEn } = r.json();
+    assert.equal(new Date(actualizadaEn).toISOString(), actualizadaEn);
+    assert.deepEqual(r.json(), { elementoId, estado, actualizadaEn });
+    return { confirmacion: r.json(), claveReintento };
+  };
+  const ofrecido = await confirmar(dulce.id, 'disponible');
+  const disponible = await confirmar(verde.id, 'disponible');
+  const agotado = await confirmar(verde.id, 'agotado');
+  const leerActuales = async () => {
+    const r = await leerDisponibilidad(cookie);
+    assert.equal(r.statusCode, 200, r.body);
+    return new Map(r.json().map((confirmacion: { elementoId: string }) => [confirmacion.elementoId, confirmacion]));
+  };
+  assert.deepEqual(await leerActuales(), new Map([[verde.id, agotado.confirmacion], [dulce.id, ofrecido.confirmacion]]));
+  assert.deepEqual(await inventario.consultarExistencia(p.staff, verde.id), saldoInicial);
+  assert.equal(await inventario.consultarExistencia(p.staff, dulce.id), null);
+
+  const compra = await movimientos.registrar(p.staff, {
+    tipo: 'compra', jornadaId: p.jornadaId, claveReintento: randomUUID(),
+    lineas: [{ elementoId: verde.id, unidadId: p.unidad.id, cantidad: '5' }],
+  });
+  assert.equal(compra.lineas[0]?.saldoResultante, '15');
+  assert.deepEqual((await leerActuales()).get(verde.id), agotado.confirmacion);
+
+  const omitido = await confirmar(verde.id, 'no_ofrecido');
+  assert.deepEqual(await leerActuales(), new Map([[verde.id, omitido.confirmacion], [dulce.id, ofrecido.confirmacion]]));
+  const { rows } = await pool.query(
+    `SELECT clave_reintento, estado, autor_id, actualizada_en FROM confirmaciones_disponibilidad
+     WHERE negocio_id = $1 AND elemento_id = $2 ORDER BY orden`, [p.id, verde.id],
+  );
+  assert.deepEqual(rows, [disponible, agotado, omitido].map(({ confirmacion, claveReintento }) => ({
+    clave_reintento: claveReintento, estado: confirmacion.estado, autor_id: p.admin,
+    actualizada_en: new Date(confirmacion.actualizadaEn),
+  })));
+});
+
+test('RF-14: comprueba intentos sin escribir y recupera el resultado original de reenvíos concurrentes', async () => {
+  const p = await escenarioMovimientos();
+  await asignarCuenta(p.staff, 'rf14.reintento');
+  await asignarCuenta(p.admin, 'rf14.otroautor');
+  const staff = (await iniciarSesion('rf14.reintento', '192.0.2.142')).cookie;
+  const admin = (await iniciarSesion('rf14.otroautor', '192.0.2.142')).cookie;
+  const elementoId = p.bebida.elementoId;
+  const intento = { estado: 'agotado', claveReintento: randomUUID() };
+  const contar = async () => (await pool.query(
+    'SELECT count(*)::int AS total FROM confirmaciones_disponibilidad WHERE negocio_id = $1', [p.id],
+  )).rows[0].total;
+
+  for (const payload of [
+    { ...intento, estado: 'sin_confirmar' }, { ...intento, soloConfirmada: 'true' }, { ...intento, claveReintento: 'x' },
+  ]) {
+    const invalida = await confirmarDisponibilidad(elementoId, payload, staff);
+    assert.equal(invalida.statusCode, 400, invalida.body);
+    assert.equal(invalida.json().codigo, 'datos_invalidos');
+  }
+  const pendiente = await confirmarDisponibilidad(elementoId, { ...intento, soloConfirmada: true }, staff);
+  assert.equal(pendiente.statusCode, 409, pendiente.body);
+  assert.equal(pendiente.json().codigo, 'disponibilidad_no_confirmada');
+  assert.equal(await contar(), 0);
+
+  const resultados = await Promise.all(Array.from({ length: 4 }, () =>
+    confirmarDisponibilidad(elementoId, intento, staff)));
+  const original = resultados[0]!.json();
+  for (const r of resultados) {
+    assert.equal(r.statusCode, 200, r.body);
+    assert.deepEqual(r.json(), original);
+  }
+  assert.equal(await contar(), 1);
+  const nueva = await confirmarDisponibilidad(elementoId, { estado: 'disponible', claveReintento: randomUUID() }, staff);
+  assert.equal(nueva.statusCode, 200, nueva.body);
+  for (const soloConfirmada of [true, false]) {
+    const recuperada = await confirmarDisponibilidad(elementoId, { ...intento, soloConfirmada }, staff);
+    assert.equal(recuperada.statusCode, 200, recuperada.body);
+    assert.deepEqual(recuperada.json(), original);
+  }
+
+  const conflictos = await Promise.all([
+    confirmarDisponibilidad(elementoId, { ...intento, estado: 'no_ofrecido' }, staff),
+    confirmarDisponibilidad(p.preparado.elementoId, intento, staff),
+    confirmarDisponibilidad(elementoId, { ...intento, soloConfirmada: true }, admin),
+  ]);
+  for (const conflicto of conflictos) {
+    assert.equal(conflicto.statusCode, 409, conflicto.body);
+    assert.equal(conflicto.json().codigo, 'reintento_distinto');
+  }
+  assert.equal(await contar(), 2);
+  assert.deepEqual((await leerDisponibilidad(staff)).json(), [nueva.json()]);
+});
+
 test('A08: compra, consumo y merma conservan motivos y rechazan saldos insuficientes', async () => {
   const p = await escenarioMovimientos();
   const registrar = (tipo: string, cantidad: string, motivo?: string) => movimientos.registrar(p.staff, {
