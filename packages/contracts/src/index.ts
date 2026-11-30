@@ -95,6 +95,11 @@ export interface Existencia {
   version: string;
 }
 
+export interface ExistenciaPorElemento {
+  elementoId: string;
+  existencia: Existencia | null;
+}
+
 export type TipoMovimiento = 'compra' | 'tanda' | 'salida' | 'consumo' | 'merma' | 'ajuste';
 export const CAUSAS_MERMA = ['deterioro', 'caducidad', 'dano_traslado', 'error_preparacion', 'otra'] as const;
 export type CausaMerma = typeof CAUSAS_MERMA[number];
@@ -138,4 +143,32 @@ export interface MovimientoConfirmado {
   motivo: string | null;
   observacion: string | null;
   lineas: LineaConfirmada[];
+}
+
+export interface JornadaHistorial extends JornadaAbierta {
+  cerradaEn: string | null;
+}
+
+export interface FiltrosHistorialMovimientos {
+  jornadaId?: string;
+  elementoId?: string;
+  tipo?: TipoMovimiento;
+  /** Cursor devuelto por la página anterior para los mismos filtros. */
+  cursor?: string;
+}
+
+export interface LineaHistorial extends LineaConfirmada {
+  nombre: string;
+  variante: string | null;
+  simbolo: string;
+}
+
+export interface MovimientoHistorial extends MovimientoConfirmado {
+  autorNombre: string;
+  lineas: LineaHistorial[];
+}
+
+export interface RespuestaHistorialMovimientos {
+  movimientos: MovimientoHistorial[];
+  siguienteCursor: string | null;
 }

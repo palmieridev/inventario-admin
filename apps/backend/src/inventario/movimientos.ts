@@ -1,5 +1,7 @@
-import { CAUSAS_MERMA, type LineaMovimiento, type MovimientoConfirmado,
-  type TipoMovimiento } from '@inventario/contracts';
+import {
+  CAUSAS_MERMA, type LineaHistorial, type LineaMovimiento, type MovimientoConfirmado,
+  type RespuestaHistorialMovimientos, type TipoMovimiento,
+} from '@inventario/contracts';
 import type { Pool, PoolClient } from 'pg';
 import { autorizar, type IdentidadInventario } from '../acceso/identidad.js';
 import { leerJornadaBloqueada, registrarOperacion } from '../db/consultas/apertura_sql.js';
@@ -8,8 +10,11 @@ import {
   actualizarFechaOperacion, actualizarSaldo, buscarMovimiento, buscarReintentoMovimiento, calcularSaldoBloqueado,
   insertarLineaMovimiento, insertarMovimiento, listarLineasMovimiento,
 } from '../db/consultas/movimientos_sql.js';
+import { listarLineasHistorial, listarMovimientosHistorial } from '../db/consultas/historial_sql.js';
 import { enTransaccion } from '../db/transaccion.js';
 import { cantidadDecimal, ErrorInventario, identificador, invalidos, objeto, texto } from './validacion.js';
+
+const MOVIMIENTOS_POR_PAGINA = 50;
 
 type Linea = LineaMovimiento & {
   efecto: 'sumar' | 'restar' | 'contar';
@@ -77,13 +82,17 @@ function validar(entrada: unknown): { clave: string; datos: Datos; soloConfirmad
   };
 }
 
+function serializarMovimiento<T extends { tipo: string; registradaEn: Date }>(fila: T) {
+  const { tipo, registradaEn, ...datos } = fila;
+  if (!esTipoMovimiento(tipo)) throw new Error('La operación tiene un tipo de movimiento inválido.');
+  return { ...datos, tipo, registradaEn: registradaEn.toISOString() };
+}
+
 async function consultar(cliente: PoolClient, negocioId: string, operacionId: string): Promise<MovimientoConfirmado> {
   const movimiento = await buscarMovimiento(cliente, { negocioId, operacionId });
   if (!movimiento) throw new ErrorInventario('no_encontrado', 'El movimiento no existe en el negocio.');
-  const { tipo, registradaEn } = movimiento;
-  if (!esTipoMovimiento(tipo)) throw new Error('La operación tiene un tipo de movimiento inválido.');
   const lineas = await listarLineasMovimiento(cliente, { negocioId, operacionId });
-  return { ...movimiento, tipo, registradaEn: registradaEn.toISOString(), lineas };
+  return { ...serializarMovimiento(movimiento), lineas };
 }
 
 async function recuperar(cliente: PoolClient, negocioId: string, autorId: string, claveReintento: string, solicitud: string) {
@@ -99,6 +108,43 @@ export function crearServicioMovimientos(pool: Pool) {
       return enTransaccion(pool, async (cliente) => {
         const usuario = await autorizar(cliente, identidad);
         return consultar(cliente, usuario.negocioId, identificador(id, 'El movimiento'));
+      });
+    },
+
+    listarHistorial(identidad: IdentidadInventario, entrada: unknown): Promise<RespuestaHistorialMovimientos> {
+      return enTransaccion(pool, async (cliente) => {
+        const { negocioId } = await autorizar(cliente, identidad);
+        const { jornadaId, elementoId, tipo, cursor } = objeto(entrada);
+        if (tipo !== undefined && !esTipoMovimiento(tipo)) invalidos('Selecciona un tipo de movimiento válido.');
+
+        const filas = await listarMovimientosHistorial(cliente, {
+          negocioId,
+          jornadaId: jornadaId === undefined ? null : identificador(jornadaId, 'La jornada'),
+          elementoId: elementoId === undefined ? null : identificador(elementoId, 'El elemento'),
+          tipo: tipo ?? null,
+          cursor: cursor === undefined ? null : identificador(cursor, 'El cursor'),
+          maximo: MOVIMIENTOS_POR_PAGINA + 1,
+        });
+        const pagina = filas.slice(0, MOVIMIENTOS_POR_PAGINA);
+        if (pagina.length === 0) return { movimientos: [], siguienteCursor: null };
+
+        const detalles = await listarLineasHistorial(cliente, {
+          negocioId, operacionIds: pagina.map(({ operacionId }) => operacionId),
+        });
+        const porOperacion = new Map<string, LineaHistorial[]>();
+        for (const { operacionId, ...linea } of detalles) {
+          const lineas = porOperacion.get(operacionId);
+          if (lineas) lineas.push(linea);
+          else porOperacion.set(operacionId, [linea]);
+        }
+
+        return {
+          movimientos: pagina.map((fila) => ({
+            ...serializarMovimiento(fila), lineas: porOperacion.get(fila.operacionId) ?? [],
+          })),
+          // El UUID permite recuperar en PostgreSQL la fecha original con precisión de microsegundos.
+          siguienteCursor: filas.length > pagina.length ? pagina.at(-1)!.operacionId : null,
+        };
       });
     },
 
