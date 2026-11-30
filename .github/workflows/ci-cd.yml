@@ -69,6 +69,7 @@ jobs:
     env:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
       VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
       VERCEL_APP_URL: ${{ vars.VERCEL_APP_URL }}
     steps:
@@ -89,7 +90,8 @@ jobs:
           mkdir -p .vercel
           tar -xzf "$RUNNER_TEMP/vercel-output.tar.gz" -C .vercel
           jq -n --arg orgId "$VERCEL_ORG_ID" --arg projectId "$VERCEL_PROJECT_ID" \
-            '{orgId: $orgId, projectId: $projectId, projectName: "inventario-admin"}' > .vercel/project.json
+            --arg projectName "$VERCEL_PROJECT_NAME" \
+            '{orgId: $orgId, projectId: $projectId, projectName: $projectName}' > .vercel/project.json
       - name: Aplicar migraciones y publicar la versión
         id: publicar
         env:
@@ -98,7 +100,7 @@ jobs:
           set -euo pipefail
           : "${VERCEL_TOKEN:?Falta VERCEL_TOKEN}" "${VERCEL_TEAM_SLUG:?Falta VERCEL_TEAM_SLUG}" \
             "${VERCEL_PROJECT_ID:?Falta VERCEL_PROJECT_ID}" "${VERCEL_ORG_ID:?Falta VERCEL_ORG_ID}" \
-            "${VERCEL_APP_URL:?Falta VERCEL_APP_URL}"
+            "${VERCEL_APP_URL:?Falta VERCEL_APP_URL}" "${VERCEL_PROJECT_NAME:?Falta VERCEL_PROJECT_NAME}"
           main_sha=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
           if [ "$main_sha" != "$GITHUB_SHA" ]; then
             echo 'La ejecución corresponde a un commit anterior de main. Se omite el despliegue.'
@@ -108,12 +110,12 @@ jobs:
           umask 077
           env_dir=$(mktemp -d)
           trap 'rm -f "$env_dir/production.env" "$env_dir/publicacion.json" "$env_dir/sesion.json"; rmdir "$env_dir"' EXIT
-          vercel env pull "$env_dir/production.env" --environment production \
+          vercel env pull "$env_dir/production.env" --environment production --project "$VERCEL_PROJECT_NAME" \
             --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" --yes
           node --env-file="$env_dir/production.env" scripts/migrar-vercel-ci.mjs
-          vercel deploy --prebuilt --prod --skip-domain --yes --regions iad1 --scope "$VERCEL_TEAM_SLUG" \
+          vercel deploy --prebuilt --prod --skip-domain --yes --regions iad1 \
+            --project "$VERCEL_PROJECT_NAME" --scope "$VERCEL_TEAM_SLUG" \
             --token "$VERCEL_TOKEN" --meta "inventarioCommit=$GITHUB_SHA" --json > "$env_dir/publicacion.json"
-          deployment_id=$(jq -er '.deployment.id' "$env_dir/publicacion.json")
           candidato=$(jq -er '.deployment.url' "$env_dir/publicacion.json")
           vercel curl "$candidato/ready" --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" -- \
             --fail --silent --show-error --retry 4 --retry-all-errors --max-time 15 \
@@ -129,9 +131,8 @@ jobs:
             echo 'Hay un commit de main más reciente. Se conserva el alias actual.'
             exit 0
           fi
-          vercel promote "$deployment_id" --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" --yes
-          vercel inspect "$VERCEL_APP_URL" --json --scope "$VERCEL_TEAM_SLUG" --token "$VERCEL_TOKEN" \
-            | jq -e --arg id "$deployment_id" '.id == $id and .readyState == "READY"'
+          deployment_id=$(jq -er '.deployment.id' "$env_dir/publicacion.json")
+          node scripts/promover-vercel-ci.mjs "$deployment_id"
           echo 'publicado=true' >> "$GITHUB_OUTPUT"
       - name: Verificar la aplicación publicada
         if: steps.publicar.outputs.publicado == 'true'
