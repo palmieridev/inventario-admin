@@ -1,0 +1,185 @@
+---
+import InventarioLayout from '../../layouts/InventarioLayout.astro';
+import { tiposHistorial } from '../../lib/consultas';
+---
+
+<InventarioLayout title="Historial de movimientos">
+  <section class="flujo" aria-labelledby="titulo-historial">
+    <a class="volver" href="/inventario/">Volver al inventario</a>
+    <h1 id="titulo-historial">Historial de movimientos</h1>
+    <form id="filtros-historial" class="panel formulario">
+      <div class="campo">
+        <label for="jornada">Jornada</label>
+        <select id="jornada" name="jornadaId"><option value="">Todas</option></select>
+      </div>
+      <div class="campo">
+        <label for="elemento">Elemento o variante</label>
+        <select id="elemento" name="elementoId"><option value="">Todos</option></select>
+      </div>
+      <div class="campo">
+        <label for="tipo">Tipo de movimiento</label>
+        <select id="tipo" name="tipo">
+          <option value="">Todos</option>
+          {Object.entries(tiposHistorial).map(([valor, etiqueta]) => <option value={valor}>{etiqueta}</option>)}
+        </select>
+      </div>
+      <button type="submit">Aplicar filtros</button>
+    </form>
+    <p id="estado-historial" class="texto-secundario" role="status" hidden></p>
+    <p id="error-historial" class="error" role="alert" hidden></p>
+    <ol id="lista-historial" class="lista"></ol>
+    <button id="mas-movimientos" class="secundario" type="button" hidden>Ver más movimientos</button>
+    <button id="reintentar-historial" class="secundario" type="button" hidden>Reintentar consulta</button>
+    <template id="movimiento-historial">
+      <li class="panel ficha">
+        <h2></h2>
+        <time class="texto-secundario"></time>
+        <p class="autor"></p>
+        <p class="motivo" hidden></p>
+        <p class="observacion" hidden></p>
+        <ul class="lineas"></ul>
+      </li>
+    </template>
+  </section>
+</InventarioLayout>
+
+<script>
+  import type { CausaMerma, Elemento } from '@inventario/contracts';
+  import { solicitar } from '../../lib/api';
+  import { fechaJornada } from '../../lib/cantidades';
+  import { nombreElemento } from '../../lib/catalogo';
+  import { causas } from '../../lib/causas-merma';
+  import { consultarHistorial, consultarJornadas, tiposHistorial, type MovimientoHistorial } from '../../lib/consultas';
+  import { conSesion, mensajeError, mostrarAviso, revisarSesion } from '../../lib/sesion';
+
+  void conSesion(async () => {
+    const [elementos, jornadas] = await Promise.all([
+      solicitar<Elemento[]>('/inventario/elementos'),
+      consultarJornadas(),
+    ]);
+    const formulario = document.querySelector<HTMLFormElement>('#filtros-historial')!;
+    const jornada = document.querySelector<HTMLSelectElement>('#jornada')!;
+    const elemento = document.querySelector<HTMLSelectElement>('#elemento')!;
+    const tipo = document.querySelector<HTMLSelectElement>('#tipo')!;
+    const lista = document.querySelector<HTMLOListElement>('#lista-historial')!;
+    const estado = document.querySelector<HTMLElement>('#estado-historial')!;
+    const errorConsulta = document.querySelector<HTMLElement>('#error-historial')!;
+    const mas = document.querySelector<HTMLButtonElement>('#mas-movimientos')!;
+    const reintentar = document.querySelector<HTMLButtonElement>('#reintentar-historial')!;
+    const plantilla = document.querySelector<HTMLTemplateElement>('#movimiento-historial')!;
+
+    for (const turno of jornadas) {
+      const inicio = fechaJornada.format(new Date(turno.iniciadaEn));
+      const cierre = turno.cerradaEn ? ' – ' + fechaJornada.format(new Date(turno.cerradaEn)) : ' · Abierta';
+      jornada.add(new Option(inicio + cierre, turno.id));
+    }
+    for (const item of elementos) agregarElemento(item.id, nombreElemento(item));
+
+    const iniciales = new URLSearchParams(location.search);
+    const filtroElemento = iniciales.get('elementoId');
+    if (filtroElemento && elementos.every(({ id }) => id !== filtroElemento)) {
+      agregarElemento(filtroElemento, 'Elemento del historial');
+    }
+    for (const campo of [jornada, elemento, tipo]) {
+      const inicial = iniciales.get(campo.name);
+      if (Array.from(campo.options).some((opcion) => opcion.value === inicial)) campo.value = inicial!;
+    }
+
+    let filtros = new URLSearchParams();
+    let cursor: string | null = null;
+    let consulta = 0;
+
+    function agregarElemento(id: string, etiqueta: string) {
+      elemento.add(new Option(etiqueta, id));
+    }
+
+    function renderizar(movimiento: MovimientoHistorial): DocumentFragment {
+      const ficha = plantilla.content.cloneNode(true) as DocumentFragment;
+      ficha.querySelector('h2')!.textContent = tiposHistorial[movimiento.tipo];
+      const fecha = ficha.querySelector('time')!;
+      fecha.dateTime = movimiento.registradaEn;
+      fecha.textContent = fechaJornada.format(new Date(movimiento.registradaEn));
+      ficha.querySelector('.autor')!.textContent = 'Registró: ' + movimiento.autorNombre;
+      const motivo = movimiento.tipo === 'merma'
+        ? causas[movimiento.motivo as CausaMerma] ?? movimiento.motivo : movimiento.motivo;
+      mostrarAviso(ficha.querySelector<HTMLElement>('.motivo')!, motivo ? 'Motivo: ' + motivo : '');
+      mostrarAviso(ficha.querySelector<HTMLElement>('.observacion')!,
+        movimiento.observacion ? 'Observación: ' + movimiento.observacion : '');
+      const lineas = ficha.querySelector('ul')!;
+      for (const linea of movimiento.lineas) {
+        const nombre = nombreElemento(linea);
+        const opcion = Array.from(elemento.options).find(({ value }) => value === linea.elementoId);
+        if (!opcion) agregarElemento(linea.elementoId, nombre);
+        else if (linea.elementoId === filtroElemento && opcion.text === 'Elemento del historial') opcion.text = nombre;
+        const fila = document.createElement('li');
+        const enlace = document.createElement('a');
+        const parametros = new URLSearchParams(filtros);
+        parametros.set('elementoId', linea.elementoId);
+        enlace.href = '?' + parametros;
+        enlace.textContent = nombre;
+        const variacion = /^[1-9]|^0\.\d*[1-9]/.test(linea.variacion) ? '+' + linea.variacion : linea.variacion;
+        const cantidad = document.createElement('p');
+        cantidad.textContent = variacion + ' ' + linea.simbolo;
+        const saldo = document.createElement('small');
+        saldo.textContent = 'Saldo: ' + linea.saldoAnterior + ' → ' + linea.saldoResultante + ' ' + linea.simbolo;
+        fila.append(enlace, cantidad, saldo);
+        lineas.append(fila);
+      }
+      return ficha;
+    }
+
+    async function cargar(paginando: boolean) {
+      const actual = ++consulta;
+      mas.hidden = true;
+      reintentar.hidden = true;
+      mostrarAviso(errorConsulta, '');
+      mostrarAviso(estado, 'Consultando movimientos…');
+      try {
+        const pagina = await consultarHistorial(filtros, paginando ? cursor : null);
+        if (actual !== consulta) return;
+        lista.append(...pagina.movimientos.map(renderizar));
+        cursor = pagina.siguienteCursor;
+        mas.hidden = cursor === null;
+        mostrarAviso(estado, lista.children.length
+          ? 'Movimientos mostrados: ' + lista.children.length : 'No hay movimientos para estos filtros.');
+      } catch (error) {
+        if (revisarSesion(error) || actual !== consulta) return;
+        mostrarAviso(estado, '');
+        mostrarAviso(errorConsulta, 'No se pudo consultar el historial. ' + mensajeError(error));
+        reintentar.hidden = false;
+      }
+    }
+
+    function aplicarFiltros() {
+      filtros = new URLSearchParams();
+      for (const campo of [jornada, elemento, tipo]) {
+        if (campo.value) filtros.set(campo.name, campo.value);
+      }
+      history.replaceState(null, '', location.pathname + (filtros.size ? '?' + filtros : ''));
+      lista.replaceChildren();
+      cursor = null;
+      void cargar(false);
+    }
+
+    formulario.addEventListener('submit', (evento) => {
+      evento.preventDefault();
+      aplicarFiltros();
+    });
+    mas.addEventListener('click', () => void cargar(true));
+    reintentar.addEventListener('click', () => void cargar(cursor !== null));
+    aplicarFiltros();
+  });
+</script>
+
+<style>
+  .ficha,
+  .lineas {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .lineas { margin: 0; padding-inline-start: 1.25rem; }
+  .lineas a { display: inline-block; min-height: 1.75rem; }
+</style>

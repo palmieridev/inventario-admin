@@ -6,6 +6,7 @@ import {
 import { ErrorApi, solicitar } from './api';
 import { fechaJornada, validarCantidad } from './cantidades';
 import { cargarCatalogo, nombreElemento } from './catalogo';
+import { causas } from './causas-merma';
 import { errorCampo, limpiarFormulario, textoValido } from './formularios';
 import { mensajeError, mostrarAviso, revisarSesion } from './sesion';
 
@@ -19,14 +20,6 @@ const opciones = {
   merma: { titulo: 'Registrar merma', cantidad: 'Cantidad que se retira', confirmar: 'Confirmar merma' },
   ajuste: { titulo: 'Corregir existencia', cantidad: 'Conteo físico', confirmar: 'Confirmar corrección' },
 } satisfies Record<TipoMovimiento, { titulo: string; cantidad: string; confirmar: string }>;
-
-const causas: Record<CausaMerma, string> = {
-  deterioro: 'Deterioro',
-  caducidad: 'Caducidad',
-  dano_traslado: 'Daño en traslado',
-  error_preparacion: 'Error de preparación',
-  otra: 'Otra',
-};
 
 const motivosSalida = ['Venta', 'Muestra', 'Regalo', 'Otra salida'];
 const motivosConsumo = ['Consumo del personal', 'Uso en el puesto', 'Otro consumo'];

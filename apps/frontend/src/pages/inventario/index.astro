@@ -8,6 +8,7 @@ import { categorias } from '../../lib/catalogo';
     <div class="barra-acciones">
       <h1 id="titulo-inventario">Inventario</h1>
       <a class="boton" href="/inventario/movimientos/">Registrar movimiento</a>
+      <a class="boton secundario" href="/inventario/historial/">Ver historial</a>
       <nav id="gestionar-catalogo" class="acciones" aria-label="Administrar negocio" hidden>
         <a class="boton secundario" href="/inventario/unidades/">Unidades</a>
         <a class="boton secundario" href="/inventario/personal/">Personal autorizado</a>
@@ -27,6 +28,10 @@ import { categorias } from '../../lib/catalogo';
         </select>
       </div>
     </div>
+    <div class="acciones">
+      <p id="estado-existencias" class="texto-secundario" role="status">Consultando existencias…</p>
+      <button id="reintentar-existencias" type="button" class="secundario" hidden>Reintentar existencias</button>
+    </div>
     <p id="resumen-catalogo" class="texto-secundario" role="status"></p>
     <ul id="lista-elementos" class="lista"></ul>
     <template id="fila-elemento">
@@ -34,6 +39,8 @@ import { categorias } from '../../lib/catalogo';
         <a class="detalle-elemento">
           <strong></strong>
           <span class="texto-secundario"></span>
+          <span class="saldo"></span>
+          <time class="texto-secundario" hidden></time>
         </a>
         <a class="boton secundario editar-elemento" hidden>Editar</a>
       </li>
@@ -42,8 +49,11 @@ import { categorias } from '../../lib/catalogo';
 </InventarioLayout>
 
 <script>
+  import type { Existencia } from '@inventario/contracts';
+  import { fechaJornada } from '../../lib/cantidades';
   import { cargarCatalogo, categorias, nombreElemento } from '../../lib/catalogo';
-  import { conSesion } from '../../lib/sesion';
+  import { consultarExistencias } from '../../lib/consultas';
+  import { conSesion, mensajeError, mostrarAviso, revisarSesion } from '../../lib/sesion';
 
   function normalizar(texto: string): string {
     return texto.toLocaleLowerCase('es-MX').normalize('NFD').replace(/\p{M}/gu, '');
@@ -58,6 +68,24 @@ import { categorias } from '../../lib/catalogo';
     const lista = document.querySelector<HTMLUListElement>('#lista-elementos')!;
     const fila = document.querySelector<HTMLTemplateElement>('#fila-elemento')!;
     const resumen = document.querySelector<HTMLElement>('#resumen-catalogo')!;
+    const estado = document.querySelector<HTMLElement>('#estado-existencias')!;
+    const reintentar = document.querySelector<HTMLButtonElement>('#reintentar-existencias')!;
+    let saldos: Map<string, Existencia | null> | undefined;
+
+    async function cargarExistencias() {
+      reintentar.hidden = true;
+      mostrarAviso(estado, 'Consultando existencias…');
+      try {
+        const filas = await consultarExistencias();
+        saldos = new Map(filas.map(({ elementoId, existencia }) => [elementoId, existencia]));
+        filtrar();
+        mostrarAviso(estado, '');
+      } catch (error) {
+        if (revisarSesion(error)) return;
+        mostrarAviso(estado, 'No se pudieron consultar las existencias. ' + mensajeError(error));
+        reintentar.hidden = false;
+      }
+    }
 
     function filtrar() {
       const palabras = normalizar(buscar.value.trim()).split(/\s+/);
@@ -82,6 +110,18 @@ import { categorias } from '../../lib/catalogo';
         renglon.querySelector('span')!.textContent = [
           categorias[elemento.categoria], unidad?.nombre, elemento.activo ? '' : 'Inactivo',
         ].filter(Boolean).join(' · ');
+        const existencia = saldos?.get(elemento.id);
+        const saldo = renglon.querySelector<HTMLElement>('.saldo')!;
+        if (existencia) {
+          const simbolo = unidades.get(existencia.unidadId)?.simbolo ?? 'unidad de control';
+          saldo.textContent = 'Saldo: ' + existencia.cantidad + ' ' + simbolo;
+          const fecha = renglon.querySelector('time')!;
+          fecha.dateTime = existencia.actualizadaEn;
+          fecha.textContent = 'Saldo actualizado: ' + fechaJornada.format(new Date(existencia.actualizadaEn));
+          fecha.hidden = false;
+        } else if (saldos) {
+          saldo.textContent = existencia === null ? 'Sin conteo inicial' : 'Saldo sin información';
+        }
         return renglon;
       }));
 
@@ -93,6 +133,8 @@ import { categorias } from '../../lib/catalogo';
 
     buscar.addEventListener('input', filtrar);
     categoria.addEventListener('change', filtrar);
+    reintentar.addEventListener('click', () => void cargarExistencias());
     filtrar();
+    void cargarExistencias();
   });
 </script>
