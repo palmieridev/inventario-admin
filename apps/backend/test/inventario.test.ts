@@ -26,14 +26,21 @@ const catalogo = crearCatalogo(pool);
 const inventario = crearServicioApertura(pool);
 const movimientos = crearServicioMovimientos(pool);
 const migraciones = fileURLToPath(new URL('../migrations/', import.meta.url));
+let anteriores: Awaited<ReturnType<typeof prepararNegociosPrevios>>;
+
+function migrar(...argumentos: string[]) {
+  execFileSync('goose', ['-dir', migraciones, ...argumentos], {
+    env: { ...process.env, GOOSE_DRIVER: 'postgres', GOOSE_DBSTRING: conexion.toString() },
+    stdio: 'inherit',
+  });
+}
 
 before(async () => {
   await base.query('CREATE SCHEMA ' + esquema);
   assert.equal((await pool.query('SELECT current_schema() AS nombre')).rows[0].nombre, esquema);
-  execFileSync('goose', ['-dir', migraciones, 'up'], {
-    env: { ...process.env, GOOSE_DRIVER: 'postgres', GOOSE_DBSTRING: conexion.toString() },
-    stdio: 'inherit',
-  });
+  migrar('up-to', '6');
+  anteriores = await prepararNegociosPrevios();
+  migrar('up');
 });
 
 after(async () => {
@@ -105,6 +112,65 @@ async function confirmarPrimerConteo(cookie: string, elementoId: string, unidadI
     existencia: { elementoId, unidadId, cantidad, version: operacionId, actualizadaEn: registradaEn },
   });
 }
+
+async function jornadasDe(negocios: string[]) {
+  const { rows } = await pool.query(
+    'SELECT id, negocio_id, iniciada_en, cerrada_en FROM jornadas WHERE negocio_id = ANY($1::uuid[]) ORDER BY id',
+    [negocios],
+  );
+  return rows;
+}
+
+async function prepararNegociosPrevios() {
+  const pendiente = await negocio('Puesto previo sin jornadas');
+  const cerrado = await negocio('Puesto previo con jornada cerrada');
+  const futuro = await negocio('Puesto previo con jornada futura');
+  const conJornadas = [cerrado.id, futuro.id];
+
+  async function crearBebida(admin: string) {
+    const unidad = await catalogo.crearUnidad(admin, { nombre: 'Litro', simbolo: 'L', decimales: 3 });
+    const elemento = await catalogo.crearElemento(admin, { nombre: 'Jugo', categoria: 'bebida', unidadId: unidad.id });
+    return { elementoId: elemento.id, unidadId: unidad.id };
+  }
+
+  const bebidaPendiente = await crearBebida(pendiente.admin);
+  await asignarCuenta(pendiente.staff, 'staff.previo');
+  const sesionPrevia = await iniciarSesion('staff.previo', '192.0.2.26');
+  assert.deepEqual(await jornadasDe([pendiente.id]), []);
+
+  const bebidaContada = await crearBebida(cerrado.admin);
+  const jornadaId = await abrirJornada(cerrado.id);
+  const conteo = { ...bebidaContada, jornadaId, cantidad: '1.250', claveReintento: randomUUID() };
+  const confirmacion = await inventario.registrarApertura(cerrado.staff, conteo);
+  const saldo = await inventario.consultarExistencia(cerrado.staff, bebidaContada.elementoId);
+  await pool.query('UPDATE jornadas SET cerrada_en = now() WHERE id = $1', [jornadaId]);
+  await pool.query("INSERT INTO jornadas (negocio_id, iniciada_en) VALUES ($1, now() + interval '1 day')", [futuro.id]);
+
+  return {
+    pendiente, bebidaPendiente, sesionPrevia, cerrado, futuro, conJornadas,
+    jornadasOriginales: await jornadasDe(conJornadas), conteo, confirmacion, saldo,
+  };
+}
+
+test('recupera la primera jornada de un negocio previo y permite contar con la sesión y el catálogo existentes', async () => {
+  const { pendiente, bebidaPendiente, sesionPrevia } = anteriores;
+  const { id } = pendiente;
+  const jornadas = await jornadasDe([id]);
+  assert.equal(jornadas.length, 1);
+  assert.equal(jornadas[0].cerrada_en, null);
+  await confirmarPrimerConteo(sesionPrevia.cookie, bebidaPendiente.elementoId, bebidaPendiente.unidadId, '0');
+  assert.deepEqual(await jornadasDe([id]), jornadas);
+});
+
+test('conserva las jornadas cerradas y futuras, el conteo confirmado y el saldo durante la migración', async () => {
+  const { cerrado, futuro, conJornadas, jornadasOriginales, conteo, confirmacion, saldo } = anteriores;
+  assert.deepEqual(await jornadasDe(conJornadas), jornadasOriginales);
+  assert.deepEqual(await inventario.listarJornadasAbiertas(cerrado.staff), []);
+  assert.deepEqual(await inventario.listarJornadasAbiertas(futuro.staff), []);
+  assert.deepEqual(await inventario.registrarApertura(cerrado.staff, { ...conteo, soloConfirmada: true }), confirmacion);
+  assert.deepEqual(await inventario.consultarExistencia(cerrado.staff, conteo.elementoId), saldo);
+  assert.equal(saldo?.cantidad, '1.25');
+});
 
 test('da de alta un negocio con su primer admin y jornada, y permite contar al personal autorizado', async () => {
   const vecino = await negocio('Otro negocio');

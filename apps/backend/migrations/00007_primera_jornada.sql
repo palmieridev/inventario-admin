@@ -11,9 +11,15 @@ END;
 $$;
 -- +goose StatementEnd
 
+-- Instalar el disparador primero cubre las altas que coincidan con la migración.
 CREATE TRIGGER negocios_primera_jornada
     AFTER INSERT ON negocios
     FOR EACH ROW EXECUTE FUNCTION iniciar_primera_jornada();
+
+INSERT INTO jornadas (negocio_id)
+SELECT n.id
+FROM negocios AS n
+WHERE NOT EXISTS (SELECT 1 FROM jornadas AS j WHERE j.negocio_id = n.id);
 
 -- +goose Down
 -- Las jornadas creadas pueden tener operaciones confirmadas.
