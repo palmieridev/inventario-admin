@@ -8,6 +8,8 @@ import type { JornadaAbierta, JornadaHistorial, RespuestaHistorialMovimientos } 
 import pg from 'pg';
 import { prepararClave } from '../src/acceso/credenciales.js';
 import { createApp } from '../src/app.js';
+import { insertarNegocioDemostracion, insertarPrimeraJornada } from '../src/db/consultas/demostracion_sql.js';
+import { enTransaccion } from '../src/db/transaccion.js';
 import { crearServicioApertura } from '../src/inventario/apertura.js';
 import { crearServicioMovimientos } from '../src/inventario/movimientos.js';
 import { crearCatalogo } from '../src/inventario/catalogo.js';
@@ -227,6 +229,18 @@ test('da de alta un negocio con su primer admin y jornada, y permite contar al p
   });
   assert.equal(elemento.statusCode, 201, elemento.body);
   await confirmarPrimerConteo(staff.cookie, elemento.json().id, unidadId, '7');
+});
+
+test('conserva la primera jornada cuando la carga de demostración la registra en la misma transacción', async () => {
+  const negocioId = randomUUID();
+  const jornadaId = await enTransaccion(pool, async (cliente) => {
+    await insertarNegocioDemostracion(cliente, { negocioId, nombre: 'Puesto ficticio de demostración' });
+    const jornada = await insertarPrimeraJornada(cliente, { negocioId });
+    assert(jornada);
+    return jornada.id;
+  });
+
+  assert.equal(await jornadaInicial(negocioId), jornadaId);
 });
 
 test('valida los campos de alta en el servidor y limita los intentos por dirección', async () => {

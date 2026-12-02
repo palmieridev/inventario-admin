@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { crearElemento, crearUnidad } from '../db/consultas/catalogo_sql.js';
 import {
   bloquearNegocioDemostracion, buscarCuentaDemostracion, insertarCuentaDemostracion, insertarNegocioDemostracion,
+  insertarPrimeraJornada,
 } from '../db/consultas/demostracion_sql.js';
 import { crearPool, urlPostgresRemota } from '../db/conexiones.js';
 import { enTransaccion } from '../db/transaccion.js';
@@ -47,7 +48,7 @@ async function cargarDatos(pool: Pool, contrasena: string): Promise<void> {
   await enTransaccion(pool, async (cliente) => {
     for (const negocio of negocios) {
       const negocioId = negocio.id;
-      const nuevo = await insertarNegocioDemostracion(cliente, { negocioId, nombre: negocio.nombre });
+      await insertarNegocioDemostracion(cliente, { negocioId, nombre: negocio.nombre });
       // Una segunda ejecución conserva cuentas, jornadas, catálogo y conteos existentes.
       await bloquearNegocioDemostracion(cliente, { negocioId });
 
@@ -66,7 +67,8 @@ async function cargarDatos(pool: Pool, contrasena: string): Promise<void> {
         });
       }
 
-      if (!nuevo) continue;
+      // El catálogo se carga solo al crear la jornada de demostración.
+      if (!await insertarPrimeraJornada(cliente, { negocioId })) continue;
       const unidad = await crearUnidad(cliente, { negocioId, nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
       for (const elemento of negocio.elementos) {
         await crearElemento(cliente, { negocioId, unidadId: unidad!.id, ...elemento, activo: true });

@@ -5,34 +5,22 @@ interface Client {
     query: (config: QueryArrayConfig) => Promise<QueryArrayResult>;
 }
 
-export const insertarNegocioDemostracionQuery = `-- name: InsertarNegocioDemostracion :one
+export const insertarNegocioDemostracionQuery = `-- name: InsertarNegocioDemostracion :exec
 INSERT INTO negocios (id, nombre)
 VALUES ($1, $2)
-ON CONFLICT (id) DO NOTHING
-RETURNING id`;
+ON CONFLICT (id) DO NOTHING`;
 
 export interface InsertarNegocioDemostracionArgs {
     negocioId: string;
     nombre: string;
 }
 
-export interface InsertarNegocioDemostracionRow {
-    id: string;
-}
-
-export async function insertarNegocioDemostracion(client: Client, args: InsertarNegocioDemostracionArgs): Promise<InsertarNegocioDemostracionRow | null> {
-    const result = await client.query({
+export async function insertarNegocioDemostracion(client: Client, args: InsertarNegocioDemostracionArgs): Promise<void> {
+    await client.query({
         text: insertarNegocioDemostracionQuery,
         values: [args.negocioId, args.nombre],
         rowMode: "array"
     });
-    if (result.rows.length !== 1) {
-        return null;
-    }
-    const row = result.rows[0]!;
-    return {
-        id: row[0]
-    };
 }
 
 export const bloquearNegocioDemostracionQuery = `-- name: BloquearNegocioDemostracion :exec
@@ -100,4 +88,33 @@ export async function insertarCuentaDemostracion(client: Client, args: InsertarC
         values: [args.negocioId, args.nombre, args.cuenta, args.claveDerivada, args.rol],
         rowMode: "array"
     });
+}
+
+export const insertarPrimeraJornadaQuery = `-- name: InsertarPrimeraJornada :one
+INSERT INTO jornadas (negocio_id)
+SELECT $1::uuid
+WHERE NOT EXISTS (SELECT 1 FROM jornadas WHERE negocio_id = $1)
+RETURNING id`;
+
+export interface InsertarPrimeraJornadaArgs {
+    negocioId: string;
+}
+
+export interface InsertarPrimeraJornadaRow {
+    id: string;
+}
+
+export async function insertarPrimeraJornada(client: Client, args: InsertarPrimeraJornadaArgs): Promise<InsertarPrimeraJornadaRow | null> {
+    const result = await client.query({
+        text: insertarPrimeraJornadaQuery,
+        values: [args.negocioId],
+        rowMode: "array"
+    });
+    if (result.rows.length !== 1) {
+        return null;
+    }
+    const row = result.rows[0]!;
+    return {
+        id: row[0]
+    };
 }
