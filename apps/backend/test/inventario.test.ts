@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import type { JornadaHistorial, RespuestaHistorialMovimientos } from '@inventario/contracts';
+import type { JornadaAbierta, JornadaHistorial, RespuestaHistorialMovimientos } from '@inventario/contracts';
 import pg from 'pg';
 import { prepararClave } from '../src/acceso/credenciales.js';
 import { createApp } from '../src/app.js';
@@ -75,7 +75,38 @@ async function iniciarSesion(cuenta: string, remoteAddress = '127.0.0.1') {
   return { respuesta, cabecera, cookie: cabecera.split(';')[0]! };
 }
 
-test('da de alta un negocio nuevo con su primer admin y conserva el aislamiento y el alta de staff', async () => {
+async function solicitarInventario(cookie: string, method: 'GET' | 'POST', ruta: string, payload?: object) {
+  return app.inject({ method, url: '/api/inventario' + ruta, headers: { cookie }, payload });
+}
+
+async function confirmarPrimerConteo(cookie: string, elementoId: string, unidadId: string, cantidad: string) {
+  const jornadas = await solicitarInventario(cookie, 'GET', '/jornadas');
+  assert.equal(jornadas.statusCode, 200, jornadas.body);
+  const abiertas = jornadas.json<JornadaAbierta[]>();
+  assert.equal(abiertas.length, 1);
+  const { id: jornadaId } = abiertas[0]!;
+  const rutaExistencia = '/elementos/' + elementoId + '/existencia';
+  const pendiente = await solicitarInventario(cookie, 'GET', rutaExistencia);
+  assert.equal(pendiente.statusCode, 200, pendiente.body);
+  assert.deepEqual(pendiente.json(), { existencia: null });
+
+  const intento = { jornadaId, elementoId, unidadId, cantidad, claveReintento: randomUUID() };
+  const confirmada = await solicitarInventario(cookie, 'POST', '/aperturas', intento);
+  assert.equal(confirmada.statusCode, 200, confirmada.body);
+  const { operacionId, registradaEn } = confirmada.json();
+  assert.equal(confirmada.json().jornadaId, jornadaId);
+  const reintento = await solicitarInventario(cookie, 'POST', '/aperturas', { ...intento, soloConfirmada: true });
+  assert.equal(reintento.statusCode, 200, reintento.body);
+  assert.deepEqual(reintento.json(), confirmada.json());
+
+  const saldo = await solicitarInventario(cookie, 'GET', rutaExistencia);
+  assert.equal(saldo.statusCode, 200, saldo.body);
+  assert.deepEqual(saldo.json(), {
+    existencia: { elementoId, unidadId, cantidad, version: operacionId, actualizadaEn: registradaEn },
+  });
+}
+
+test('da de alta un negocio con su primer admin y jornada, y permite contar al personal autorizado', async () => {
   const vecino = await negocio('Otro negocio');
   await catalogo.crearUnidad(vecino.admin, { nombre: 'Unidad vecina', simbolo: 'pza', decimales: 0 });
 
@@ -119,6 +150,17 @@ test('da de alta un negocio nuevo con su primer admin y conserva el aislamiento 
   assert.deepEqual(staff.respuesta.json(), {
     id: crearStaff.json().id, negocioId, nombre: 'Personal de prueba', rol: 'staff',
   });
+
+  const unidad = await solicitarInventario(admin.cookie, 'POST', '/unidades', {
+    nombre: 'Pieza', simbolo: 'pza', decimales: 0,
+  });
+  assert.equal(unidad.statusCode, 201, unidad.body);
+  const unidadId = unidad.json().id;
+  const elemento = await solicitarInventario(admin.cookie, 'POST', '/elementos', {
+    categoria: 'preparado', nombre: 'Quesadilla', unidadId,
+  });
+  assert.equal(elemento.statusCode, 201, elemento.body);
+  await confirmarPrimerConteo(staff.cookie, elemento.json().id, unidadId, '7');
 });
 
 test('valida los campos de alta en el servidor y limita los intentos por dirección', async () => {
@@ -149,9 +191,13 @@ test('revierte el negocio cuando el registro concurrente de la misma cuenta pier
   ]);
   assert.deepEqual(resultados.map((respuesta) => respuesta.statusCode).sort(), [201, 409]);
   assert.equal(resultados.find((respuesta) => respuesta.statusCode === 409)!.json().codigo, 'cuenta_ocupada');
-  const negocios = await pool.query("SELECT id FROM negocios WHERE nombre LIKE 'Negocio con cuenta única %'");
+  const negocios = await pool.query(
+    'SELECT negocios.id, count(jornadas.id)::int AS jornadas FROM negocios '
+    + 'LEFT JOIN jornadas ON jornadas.negocio_id = negocios.id '
+    + "WHERE negocios.nombre LIKE 'Negocio con cuenta única %' GROUP BY negocios.id",
+  );
   const confirmada = resultados.find((respuesta) => respuesta.statusCode === 201)!.json();
-  assert.deepEqual(negocios.rows, [{ id: confirmada.negocioId }]);
+  assert.deepEqual(negocios.rows, [{ id: confirmada.negocioId, jornadas: 1 }]);
   const duplicada = await intentar('Negocio con cuenta única C', 'admin.unica');
   assert.equal(duplicada.statusCode, 409);
   assert.equal(duplicada.json().codigo, 'cuenta_ocupada');
@@ -171,6 +217,24 @@ test('revierte el negocio ante otro error de PostgreSQL al insertar la primera c
     assert.equal((await pool.query('SELECT id FROM negocios WHERE nombre = $1', [nombreNegocio])).rowCount, 0);
   } finally {
     await pool.query('ALTER TABLE usuarios DROP CONSTRAINT falla_alta_prueba');
+  }
+});
+
+test('revierte el alta completa si PostgreSQL rechaza la primera jornada', async () => {
+  const nombreNegocio = 'Negocio sin jornada rechazada';
+  const cuenta = 'admin.jornada.rechazada';
+  await pool.query('ALTER TABLE jornadas ADD CONSTRAINT falla_jornada_prueba CHECK (false) NOT VALID');
+  try {
+    const falla = await app.inject({
+      method: 'POST', url: '/api/negocios', remoteAddress: '192.0.2.25',
+      payload: { nombreNegocio, nombre: 'Encargado', cuenta, contrasena },
+    });
+    assert.equal(falla.statusCode, 500, falla.body);
+    assert.equal(falla.json().codigo, 'error_interno');
+    assert.equal((await pool.query('SELECT id FROM negocios WHERE nombre = $1', [nombreNegocio])).rowCount, 0);
+    assert.equal((await pool.query('SELECT id FROM usuarios WHERE cuenta = $1', [cuenta])).rowCount, 0);
+  } finally {
+    await pool.query('ALTER TABLE jornadas DROP CONSTRAINT falla_jornada_prueba');
   }
 });
 
@@ -360,6 +424,12 @@ test('rechaza cambios de catálogo desde staff o cuentas revocadas', async () =>
   await assert.rejects(catalogo.listarElementos(puesto.staff), { codigo: 'acceso_denegado' });
 });
 
+async function jornadaInicial(negocioId: string) {
+  const { rows } = await pool.query<{ id: string }>('SELECT id FROM jornadas WHERE negocio_id = $1', [negocioId]);
+  assert.equal(rows.length, 1);
+  return rows[0]!.id;
+}
+
 async function abrirJornada(negocioId: string) {
   const id = randomUUID();
   await pool.query('INSERT INTO jornadas (id, negocio_id) VALUES ($1, $2)', [id, negocioId]);
@@ -380,8 +450,8 @@ test('autoriza catálogo y conteo mediante la sesión, aísla dos negocios y con
   const staffTamales = await iniciarSesion('staff.tamales.a06', direccion);
   const adminBebidas = await iniciarSesion('admin.bebidas.a06', direccion);
   const staffBebidas = await iniciarSesion('staff.bebidas.a06', direccion);
-  const jornadaTamales = await abrirJornada(tamales.id);
-  const jornadaBebidas = await abrirJornada(bebidas.id);
+  const jornadaTamales = await jornadaInicial(tamales.id);
+  const jornadaBebidas = await jornadaInicial(bebidas.id);
   const ruta = '/api/inventario';
   const solicitar = (cookie: string, method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) =>
     app.inject({ method, url: ruta + path, headers: { cookie }, payload });
@@ -452,7 +522,7 @@ test('autoriza catálogo y conteo mediante la sesión, aísla dos negocios y con
 
 test('registra una apertura por variante, incluye cero y conserva el saldo entre jornadas', async () => {
   const puesto = await negocio('Tamales de apertura');
-  const jornadaId = await abrirJornada(puesto.id);
+  const jornadaId = await jornadaInicial(puesto.id);
   const pieza = await catalogo.crearUnidad(puesto.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
   const datos = { categoria: 'preparado', nombre: 'Tamal', unidadId: pieza.id };
   const dulce = await catalogo.crearElemento(puesto.admin, { ...datos, variante: 'Dulce' });
@@ -501,11 +571,8 @@ test('registra una apertura por variante, incluye cero y conserva el saldo entre
 
 test('rechaza el conteo antes del inicio de la jornada y permite reintentarlo cuando inicia', async () => {
   const puesto = await negocio('Puesto con jornada programada');
-  const jornadaId = randomUUID();
-  await pool.query(
-    "INSERT INTO jornadas (id, negocio_id, iniciada_en) VALUES ($1, $2, now() + interval '1 day')",
-    [jornadaId, puesto.id],
-  );
+  const jornadaId = await jornadaInicial(puesto.id);
+  await pool.query("UPDATE jornadas SET iniciada_en = now() + interval '1 day' WHERE id = $1", [jornadaId]);
   const pieza = await catalogo.crearUnidad(puesto.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
   const bebida = await catalogo.crearElemento(puesto.admin, {
     categoria: 'bebida', nombre: 'Agua', unidadId: pieza.id,
@@ -528,8 +595,8 @@ test('rechaza el conteo antes del inicio de la jornada y permite reintentarlo cu
 test('preserva decimales y rechaza datos incompatibles o de otro negocio sin saldos parciales', async () => {
   const puesto = await negocio('Puesto de masa');
   const otro = await negocio('Segundo puesto de masa');
-  const jornadaId = await abrirJornada(puesto.id);
-  const jornadaAjena = await abrirJornada(otro.id);
+  const jornadaId = await jornadaInicial(puesto.id);
+  const jornadaAjena = await jornadaInicial(otro.id);
   const kg = await catalogo.crearUnidad(puesto.admin, { nombre: 'Kilogramo', simbolo: 'kg', decimales: 3 });
   const pieza = await catalogo.crearUnidad(puesto.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
   const masa = await catalogo.crearElemento(puesto.admin, { categoria: 'insumo', nombre: 'Masa', unidadId: kg.id });
@@ -560,7 +627,7 @@ test('preserva decimales y rechaza datos incompatibles o de otro negocio sin sal
 
 test('serializa reintentos y aperturas repetidas en conexiones independientes', async () => {
   const puesto = await negocio('Puesto con capturas simultáneas');
-  const jornadaId = await abrirJornada(puesto.id);
+  const jornadaId = await jornadaInicial(puesto.id);
   const pieza = await catalogo.crearUnidad(puesto.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
   const vaso = await catalogo.crearElemento(puesto.admin, { categoria: 'empaque', nombre: 'Vaso', unidadId: pieza.id });
   const plato = await catalogo.crearElemento(puesto.admin, { categoria: 'empaque', nombre: 'Plato', unidadId: pieza.id });
@@ -610,7 +677,7 @@ test('vincula las solicitudes de una pantalla con la cuenta que la cargó', asyn
 
 test('pide revisar un conteo si cambió la unidad o la variante mostrada', async () => {
   const puesto = await negocio('Puesto con catálogo actualizado');
-  const jornadaId = await abrirJornada(puesto.id);
+  const jornadaId = await jornadaInicial(puesto.id);
   const original = { nombre: 'Kilogramo', simbolo: 'kg', decimales: 3 };
   const nueva = { nombre: 'Gramo', simbolo: 'g', decimales: 0 };
   const unidad = await catalogo.crearUnidad(puesto.admin, original);
@@ -645,7 +712,7 @@ test('pide revisar un conteo si cambió la unidad o la variante mostrada', async
 
 test('recupera la apertura original de un elemento inactivo sin permitir otra captura', async () => {
   const puesto = await negocio('Puesto con elemento desactivado');
-  const jornadaId = await abrirJornada(puesto.id);
+  const jornadaId = await jornadaInicial(puesto.id);
   const unidad = await catalogo.crearUnidad(puesto.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
   const definicion = { nombre: 'Agua', categoria: 'bebida' as const, variante: 'Jamaica' };
   const elemento = await catalogo.crearElemento(puesto.admin, { ...definicion, unidadId: unidad.id });
@@ -672,7 +739,7 @@ test('recupera la apertura original de un elemento inactivo sin permitir otra ca
 // A08: movimientos y producción; cada escenario usa un negocio ficticio independiente.
 async function escenarioMovimientos() {
   const puesto = await negocio('Puesto A08');
-  const jornadaId = await abrirJornada(puesto.id);
+  const jornadaId = await jornadaInicial(puesto.id);
   const unidad = await catalogo.crearUnidad(puesto.admin, { nombre: 'Unidad', simbolo: 'u', decimales: 6 });
   async function elemento(nombre: string, categoria: 'insumo' | 'preparado' | 'bebida', cantidad: string) {
     const e = await catalogo.crearElemento(puesto.admin, { nombre, categoria, unidadId: unidad.id });
@@ -1190,7 +1257,7 @@ test('lista saldos exactos por variante con los permisos de la consulta singular
   const pendiente = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Tamarindo' });
   const inactiva = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Limón', activo: false });
   const ajena = await catalogo.crearElemento(otro.admin, { ...bebida, unidadId: unidadAjena.id });
-  const jornadaId = await abrirJornada(puesto.id);
+  const jornadaId = await jornadaInicial(puesto.id);
   for (const elementoId of [dulce.id, natural.id]) {
     await inventario.registrarApertura(puesto.staff, {
       elementoId, unidadId: unidad.id, jornadaId, cantidad: '999999999999.999999', claveReintento: randomUUID(),
@@ -1246,7 +1313,7 @@ test('filtra el historial por jornada, elemento y tipo sin perder autores ni lí
   const bebida = { categoria: 'bebida', nombre: 'Agua', unidadId: pieza.id };
   const dulce = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Dulce' });
   const natural = await catalogo.crearElemento(puesto.admin, { ...bebida, variante: 'Natural' });
-  const jornadaPasada = await abrirJornada(puesto.id);
+  const jornadaPasada = await jornadaInicial(puesto.id);
   const iniciadaEn = '2026-10-01T14:00:00.000Z';
   const cerradaEn = '2026-10-01T22:00:00.000Z';
   await pool.query('UPDATE jornadas SET iniciada_en = $2 WHERE id = $1', [jornadaPasada, iniciadaEn]);
@@ -1272,7 +1339,7 @@ test('filtra el historial por jornada, elemento y tipo sin perder autores ni lí
     tipo: 'consumo', motivo: 'personal', jornadaId: jornadaActual, claveReintento: randomUUID(),
     lineas: [{ elementoId: dulce.id, unidadId: pieza.id, cantidad: '1' }],
   });
-  const jornadaVecina = await abrirJornada(otro.id);
+  const jornadaVecina = await jornadaInicial(otro.id);
   const unidadVecina = await catalogo.crearUnidad(otro.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
   const bebidaVecina = await catalogo.crearElemento(otro.admin, { ...bebida, unidadId: unidadVecina.id });
   const lineaVecina = { elementoId: bebidaVecina.id, unidadId: unidadVecina.id, cantidad: '1' };
@@ -1361,7 +1428,7 @@ test('pagina cronológicamente sin omitir empates ni perder la precisión del cu
   const puesto = await negocio('Puesto con historial paginado');
   await asignarCuenta(puesto.staff, 'staff.paginas');
   const { cookie } = await iniciarSesion('staff.paginas', '192.0.2.32');
-  const jornadaId = await abrirJornada(puesto.id);
+  const jornadaId = await jornadaInicial(puesto.id);
   const pieza = await catalogo.crearUnidad(puesto.admin, { nombre: 'Pieza', simbolo: 'pza', decimales: 0 });
   const { id: elementoId } = await catalogo.crearElemento(puesto.admin, {
     categoria: 'empaque', nombre: 'Vaso', unidadId: pieza.id,
