@@ -79,9 +79,9 @@ Las cuatro cuentas se crean con la contraseña introducida. Al repetir la carga 
 
 ### Alta de un negocio
 
-Desde **Acceso al negocio**, selecciona **Registrar un negocio**. Captura el nombre del negocio, el nombre del propietario o encargado y sus credenciales. El alta por autoservicio crea el negocio y su primera cuenta `admin`. Una vez confirmado el registro, inicia sesión con esa cuenta para administrar el catálogo y dar de alta cuentas `staff` en **Personal autorizado**.
+Desde **Acceso al negocio**, selecciona **Registrar un negocio**. Captura el nombre del negocio, el nombre del propietario o encargado y sus credenciales. El alta por autoservicio crea el negocio, su primera cuenta `admin` y una jornada abierta. Una vez confirmado el registro, inicia sesión con esa cuenta para administrar el catálogo y dar de alta cuentas `staff` en **Personal autorizado**.
 
-El negocio se registra con el catálogo vacío y sin jornada abierta. El conteo inicial y los movimientos requieren una jornada abierta.
+El catálogo comienza vacío. Después de agregar los elementos, el conteo inicial se registra en esa primera jornada. La migración 00007 habilita también a los negocios que aún no tienen ninguna jornada. Los negocios con jornadas abiertas, cerradas o programadas conservan sus registros.
 
 ### Recorrido de A07
 
